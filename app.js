@@ -1,4 +1,4 @@
-const VER = "cuentas-1";
+const VER = "cuentas-2";
 'use strict';
 /* Datos: S.m['2027-01'] = { ok, r: lo que sobró, inc:{id:{n,a,f}}, fix:{id:{n,a,k,p,r,f,u}}, cat:{id:{n,a}}, tx:{id:{d,a,c,n,t}} }
    fix.k: f factura, d deuda, a ahorro · p pagado · r importe real · f:0 no se repite · u último mes */
@@ -59,7 +59,8 @@ function editor() {
   let h = `<div class="seg">${seg}</div>`;
   if (step === 'inc') {
     const pk = prevKey(K), pl = pk ? totals(S.m[pk]).left : 0;
-    h += `<div class="gh"><h3>Lo que entra</h3><b data-t="inc"></b></div>${ents(m.inc).map(([i, x]) => row('inc', i, x)).join('')}<button type="button" class="link" data-new="inc">Añadir ingreso</button>
+    h += `<div class="gh"><h3>Entra todos los meses</h3><b data-t="always"></b></div>${ents(m.inc).filter(([, x]) => x.f !== 0).map(([i, x]) => row('inc', i, x)).join('')}<button type="button" class="link" data-new="inc">Añadir ingreso fijo</button><p class="hint" style="margin-top:0">Se copian solos al preparar cada mes.</p>
+      <div class="gh"><h3>Solo este mes</h3><b data-t="extra"></b></div>${ents(m.inc).filter(([, x]) => x.f === 0).map(([i, x]) => row('inc', i, x)).join('')}<button type="button" class="link" data-new="extra">Añadir ingreso suelto</button>
       <label style="margin-top:14px">Sobró del mes anterior<input id="rem" value="${val(m.r)}" placeholder="0,00" inputmode="decimal"></label>${pk && pl > 0 && !m.r ? `<button type="button" class="link" data-rem="${pl}">Usar ${eur(pl)} de ${name(pk)}</button>` : ''}`;
   } else if (step === 'fix') {
     h += '<p class="hint" style="margin-top:16px">Se restan desde el primer día. Marca la casilla cuando se paguen.</p>';
@@ -67,10 +68,10 @@ function editor() {
   } else h += `<div class="gh"><h3>Cuánto quieres gastar como mucho</h3><b data-t="cat"></b></div>${ents(m.cat).map(([i, x]) => row('cat', i, x)).join('')}<button type="button" class="link" data-new="cat">Añadir categoría</button><p class="hint" data-t="end"></p>`;
   return h;
 }
-function sums(host) { const m = M(), t = totals(m), o = { inc: eur(t.inc), f: eur(t.f), d: eur(t.d), a: eur(t.a), cat: eur(sumBy(vals(m.cat), x => x.a)), end: `Si gastas todo eso, te quedarían ${eur(t.end)}.` }; host.querySelectorAll('[data-t]').forEach(e => e.textContent = o[e.dataset.t]); }
+function sums(host) { const m = M(), t = totals(m), o = { always: eur(sumBy(vals(m.inc).filter(x => x.f !== 0), x => x.a)), extra: eur(sumBy(vals(m.inc).filter(x => x.f === 0), x => x.a)), f: eur(t.f), d: eur(t.d), a: eur(t.a), cat: eur(sumBy(vals(m.cat), x => x.a)), end: `Si gastas todo eso, te quedarían ${eur(t.end)}.` }; host.querySelectorAll('[data-t]').forEach(e => e.textContent = o[e.dataset.t]); }
 function prepare() {
   const pk = prevKey(K), p = S.m[pk], keep = o => Object.fromEntries(ents(o).filter(([, x]) => x.f !== 0 && (!x.u || x.u >= K)).map(([i, x]) => { const y = { ...x }; delete y.p; delete y.r; return [i, y]; }));
-  S.m[K] = p ? { inc: keep(p.inc), fix: keep(p.fix), cat: clone(p.cat), tx: {} } : { inc: { sueldo: { n: 'Sueldo', a: 0 } }, fix: { alquiler: { n: 'Alquiler o hipoteca', a: 0, k: 'f' }, luz: { n: 'Luz', a: 0, k: 'f' } }, cat: { comida: { n: 'Comida', a: 0 }, transporte: { n: 'Transporte', a: 0 }, varios: { n: 'Gastos varios', a: 0 } }, tx: {} };
+  S.m[K] = p ? { inc: keep(p.inc), fix: keep(p.fix), cat: clone(p.cat), tx: {} } : { inc: { sueldo: { n: 'Sueldo 1', a: 0 }, 'sueldo-2': { n: 'Sueldo 2', a: 0 } }, fix: { alquiler: { n: 'Alquiler o hipoteca', a: 0, k: 'f' }, luz: { n: 'Luz', a: 0, k: 'f' } }, cat: { comida: { n: 'Comida', a: 0 }, transporte: { n: 'Transporte', a: 0 }, varios: { n: 'Gastos varios', a: 0 } }, tx: {} };
   delete S.m[K].cat['sin-categoria']; step = 'inc'; save(); render();
 }
 
@@ -151,7 +152,7 @@ document.addEventListener('click', e => {
   else if ('prep' in d) prepare();
   else if (d.step) { step = d.step; render(); }
   else if ('next' in d) { if (step === 'cat') { m.ok = 1; for (const g of ['inc', 'fix', 'cat']) for (const [i, x] of ents(m[g])) if (!x.n.trim() || (g !== 'cat' && !x.a)) delete m[g][i]; step = 'inc'; save(); note(`${cap(name(K))} en marcha`); } else step = step === 'inc' ? 'fix' : 'cat'; render(); scrollTo({ top: view === 'mes' && innerWidth < 900 && !m.ok ? $('mes').offsetTop : 0 }); }
-  else if (d.new) { const g = 'fda'.includes(d.new) ? 'fix' : d.new, id = uid(); m[g][id] = { n: '', a: 0, ...(g === 'fix' ? { k: d.new } : {}) }; save(); render(); document.querySelector(`#v-${view} [data-id="${id}"] [data-f=n]`)?.focus(); }
+  else if (d.new) { const g = 'fda'.includes(d.new) ? 'fix' : d.new === 'extra' ? 'inc' : d.new, id = uid(); m[g][id] = { n: '', a: 0, ...(g === 'fix' ? { k: d.new } : d.new === 'extra' ? { f: 0 } : {}) }; save(); render(); document.querySelector(`#v-${view} [data-id="${id}"] [data-f=n]`)?.focus(); }
   else if ('more' in d) { const r = b.closest('.row').dataset; editLine(r.g, r.id); }
   else if (d.rem) { m.r = +d.rem; save(); render(); }
   else if (d.kind) { kind = d.kind; render(); }
@@ -267,6 +268,9 @@ $('gh-go').onclick = async () => {
 };
 $('gh-now').onclick = sync; $('gh-out').onclick = () => { gh = null; localStorage.removeItem(GK); localStorage.removeItem(BK); vAjustes(); say('Desconectado. Tus cuentas siguen en este dispositivo.'); };
 
+/* meses a medio preparar de la primera version: tenian un solo sueldo */
+for (const m of vals(S.m)) if (!m.ok && m.inc?.sueldo && Object.keys(m.inc).length === 1) m.inc['sueldo-2'] = { n: 'Sueldo 2', a: 0 };
+
 /* instalar y arrancar */
 let inst; addEventListener('beforeinstallprompt', e => { e.preventDefault(); inst = e; $('inst').hidden = $('inst-b').hidden = false; $('inst-t').textContent = 'Ábrela como una app más, también sin conexión.'; });
 $('inst-b').onclick = async () => { inst.prompt(); await inst.userChoice; $('inst').hidden = true; };
@@ -275,4 +279,5 @@ addEventListener('hashchange', route); let rw = innerWidth; addEventListener('re
 document.addEventListener('visibilitychange', () => { if (!document.hidden) later(300); }); addEventListener('online', () => later(300));
 addEventListener('storage', e => { if (e.key === KEY && e.newValue) { S = JSON.parse(e.newValue); if (!document.activeElement?.matches('input,select')) render(); } });
 navigator.storage?.persist?.(); route(); later(300);
+if (navigator.serviceWorker?.controller) navigator.serviceWorker.addEventListener('controllerchange', () => { if (!document.activeElement?.matches('input,select') && !$('dlg').open) location.reload(); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
