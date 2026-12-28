@@ -1,4 +1,4 @@
-const VER = "cuentas-4";
+const VER = "cuentas-5";
 'use strict';
 /* Datos: S.m['2027-01'] = { ok, r: lo que sobró, inc:{id:{n,a,f}}, fix:{id:{n,a,k,p,r,f,u}}, cat:{id:{n,a}}, tx:{id:{d,a,c,n,t}} }
    fix.k: f factura, d deuda, a ahorro · p pagado · r importe real · f:0 no se repite · u último mes */
@@ -98,7 +98,7 @@ function editor() {
 }
 function sums(host) { const m = M(), t = totals(m), o = { always: eur(sumBy(vals(m.inc).filter(x => x.f !== 0), x => x.a)), extra: eur(sumBy(vals(m.inc).filter(x => x.f === 0), x => x.a)), ...Object.fromEntries([...'fda'].map(k => [k, eur(sumBy(vals(m.fix).filter(x => x.k === k), eff))])), cat: eur(sumBy(vals(m.cat), x => x.a)), end: `Si gastas todo eso y pagas todos los fijos, te quedarían ${eur(t.end)}.` }; for (const [g] of GR) { const L = vals(m.fix).filter(x => x.k === 'f' && grp(x) === g), p = L.filter(x => x.p).length; o['g:' + g] = eur(sumBy(L, eff)); o['n:' + g] = L.map(x => x.n || 'Sin nombre').join(', ') || 'Sin facturas'; o['q:' + g] = !p ? '' : p === L.length ? 'Todo pagado' : `${p} de ${L.length} pagadas`; } host.querySelectorAll('[data-t]').forEach(e => e.textContent = o[e.dataset.t]); }
 function prepare() {
-  const pk = prevKey(K), p = S.m[pk], keep = o => Object.fromEntries(ents(o).filter(([, x]) => x.f !== 0 && (!x.u || x.u >= K)).map(([i, x]) => { const y = { ...x }; delete y.p; delete y.r; return [i, y]; }));
+  const pk = prevKey(K), p = S.m[pk], keep = o => Object.fromEntries(ents(o).filter(([, x]) => x.f !== 0 && (!x.u || x.u >= K)).map(([i, x]) => { const y = { ...x }; delete y.p; delete y.r; delete y.pd; return [i, y]; }));
   S.m[K] = p ? { inc: keep(p.inc), fix: keep(p.fix), cat: clone(p.cat), tx: {} } : { inc: { sueldo: { n: 'Sueldo 1', a: 0 }, 'sueldo-2': { n: 'Sueldo 2', a: 0 } }, fix: starter(), cat: { comida: { n: 'Comida', a: 0 }, transporte: { n: 'Transporte', a: 0 }, varios: { n: 'Gastos varios', a: 0 } }, tx: {} };
   delete S.m[K].cat['sin-categoria']; step = 'inc'; save(); render();
 }
@@ -107,11 +107,22 @@ function vMes() {
   const m = M(), now = keyOf(new Date()), el = $('mes'); hero();
   if (!m) { const pk = prevKey(K); el.innerHTML = `<div class="empty"><b>${cap(name(K))} está sin empezar</b><br>${pk ? `Parto de los ingresos y gastos fijos de ${name(pk)} y tú corriges lo que cambie.` : 'Primero pones lo que entra, después los gastos fijos y luego apuntas lo que vayáis gastando.'}</div><button type="button" class="btn go" data-prep>Preparar ${name(K)}</button>${Object.keys(S.m).length ? '' : '<label class="btn up" style="margin-top:10px"><input type="file" data-xls accept=".xlsx"><span>Cargar mi Excel</span></label>'}`; return; }
   if (!m.ok) { el.innerHTML = `<h2>Prepara ${name(K)}</h2>${editor()}<div class="do"><button type="button" class="btn go" data-next>${{ inc: 'Siguiente: gastos fijos', fix: 'Siguiente: límites', cat: `Empezar ${name(K)}` }[step]}</button></div>`; sums(el); return; }
-  const t = totals(m), [, b] = span(K), days = Math.max(1, Math.ceil((b - new Date()) / 864e5) + 1), n = vals(m.fix).filter(x => !x.p && x.a).length;
+  const t = totals(m), [, b] = span(K), days = Math.max(1, Math.ceil((b - new Date()) / 864e5) + 1);
   el.innerHTML = `<a class="btn go" href="#gastos">Apuntar un gasto</a>
     <div class="sum"><div><small>Fijos por pagar</small><b>${eur(t.due)}</b></div><div><small>Cuando los pagues, quedan</small><b class="${t.left < t.due ? 'warn' : ''}">${eur(t.left - t.due)}</b></div>${K === now ? `<div class="all"><small>Podéis gastar al día hasta el ${shortD(b)}, dejando apartados los fijos</small><b>${eur(Math.max(0, t.left - t.due) / days)}</b></div>` : ''}</div>
-    <button type="button" class="btn" data-pay style="margin-top:10px">${n ? `Marcar pagos (${n} ${n === 1 ? 'pendiente' : 'pendientes'})` : 'Ver los fijos'}</button>
+    ${payments(m)}
     <h3>Cuánto queda hasta el límite</h3>${limits(m, t)}`;
+}
+/* pagos del mes: se pulsa Pagar y se quedan marcados con la fecha */
+const payDay = x => x.pd ? ' el ' + shortD(new Date(x.pd + 'T12:00')) : '';
+function setPaid(x, on) { if (on) { x.p = 1; x.pd = iso(new Date()); } else { delete x.p; delete x.pd; } }
+let doneOpen = true;
+function payments(m) {
+  const kindOf = x => x.k === 'f' ? GN[grp(x)] : x.k === 'd' ? 'Deuda' : 'Ahorro', L = ents(m.fix).filter(([, x]) => x.n || x.a), todo = L.filter(([, x]) => !x.p && x.a), done = L.filter(([, x]) => x.p), blank = L.filter(([, x]) => !x.p && !x.a).length;
+  const line = ([i, x]) => `<li class="pay ${x.p ? 'on' : ''}"><span><b>${esc(x.n || 'Sin nombre')}</b><small>${kindOf(x)}</small></span><span class="im">${eur(eff(x))}</span><button type="button" data-paid="${esc(i)}" aria-pressed="${!!x.p}" aria-label="${x.p ? 'Quitar pagado de' : 'Marcar como pagado:'} ${esc(x.n)}">${x.p ? '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.500 4.500L19 7.500"/></svg>Pagado' : 'Pagar'}</button>${x.p && x.pd ? `<small class="when">Pagado${payDay(x)}</small>` : ''}</li>`;
+  return `<div class="gh"><h3>Por pagar</h3><b>${eur(sumBy(todo, e => e[1].a))}</b></div>${todo.length ? `<ul>${todo.map(line).join('')}</ul>` : `<p class="hint">${done.length ? 'No queda nada por pagar.' : 'Pon el importe de tus facturas en Plan, Fijos, y saldrán aquí.'}</p>`}
+    ${blank ? `<button type="button" class="link" data-pay>${blank} sin importe: ponérselo en Plan</button>` : ''}
+    ${done.length ? `<details class="gr done" ${doneOpen ? 'open' : ''}><summary><span>Ya pagado<small>${done.length} ${done.length === 1 ? 'pago' : 'pagos'}</small></span><b>${eur(sumBy(done, e => eff(e[1])))}</b></summary><ul>${done.map(line).join('')}</ul></details>` : ''}`;
 }
 /* límites: cada gasto del día a día resta del de su categoría */
 function limits(m, t) {
@@ -187,7 +198,7 @@ function editLine(g, id) {
   let ms = ''; for (let i = 0; i < 37; i++) { const k = shift(K, i); ms += `<option value="${k}" ${x.u === k ? 'selected' : ''}>${cap(name(k, 1))}</option>`; }
   ask(`<h2>${esc(x.n || 'Sin nombre')}</h2><div class="grid">${g === 'fix' ? `<label>Previsto<input id="e-a" inputmode="decimal" value="${val(x.a)}"></label><label>Pagado de verdad<input id="e-r" inputmode="decimal" value="${val(x.r)}" placeholder="Igual"></label><label class="w2">Tipo<select id="e-k">${ents(KN).map(([k, n]) => `<option value="${k}" ${x.k === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label><label class="w2">Grupo, si es factura<select id="e-g">${GR.map(([k, n]) => `<option value="${k}" ${grp(x) === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : `<label class="w2">${g === 'cat' ? 'Límite del mes' : 'Importe'}<input id="e-a" inputmode="decimal" value="${val(x.a)}"></label>`}
     ${rep ? `<label class="chk w2"><input type="checkbox" id="e-f" ${x.f !== 0 ? 'checked' : ''}><span>Se repite todos los meses</span></label>` : ''}${g === 'fix' ? `<label class="w2">Último mes que se paga<select id="e-u"><option value="">Sin fecha final</option>${ms}</select></label>` : ''}</div>${used ? '<p class="hint">Tiene gastos apuntados, así que no se puede borrar.</p>' : ''}`,
-    () => { x.a = num($('e-a').value); if (rep) { if ($('e-f').checked) delete x.f; else x.f = 0; } if (g === 'fix') { const r = num($('e-r').value); if (r) { x.r = r; x.p = 1; } else delete x.r; x.k = $('e-k').value; const og = grp(x); if (x.k === 'f' && $('e-g').value !== og) x.g = $('e-g').value; if (x.k === 'f') opened.add(grp(x)); const u = $('e-u').value; if (u) x.u = u; else delete x.u; } save(); render(); if (view === 'plan') hero(); },
+    () => { x.a = num($('e-a').value); if (rep) { if ($('e-f').checked) delete x.f; else x.f = 0; } if (g === 'fix') { const r = num($('e-r').value); if (r) { x.r = r; if (!x.p) setPaid(x, true); } else delete x.r; x.k = $('e-k').value; const og = grp(x); if (x.k === 'f' && $('e-g').value !== og) x.g = $('e-g').value; if (x.k === 'f') opened.add(grp(x)); const u = $('e-u').value; if (u) x.u = u; else delete x.u; } save(); render(); if (view === 'plan') hero(); },
     used ? null : ['Borrar', () => change('Borrado', () => delete M()[g][id])]);
 }
 
@@ -201,7 +212,8 @@ document.addEventListener('click', e => {
   else if (d.new) { const g = 'fda'.includes(d.new) ? 'fix' : d.new === 'extra' ? 'inc' : d.new, id = uid(); m[g][id] = { n: '', a: 0, ...(g === 'fix' ? { k: d.new, ...(d.in ? { g: d.in } : {}) } : d.new === 'extra' ? { f: 0 } : {}) }; save(); render(); document.querySelector(`#v-${view} [data-id="${id}"] [data-f=n]`)?.focus(); }
   else if ('bill' in d) newBill(); else if ('fill' in d) change('Lista añadida', () => Object.assign(m.fix, starter(m.fix)));
   else if ('pay' in d) { step = 'fix'; if (view === 'plan') render(); else location.hash = '#plan'; }
-  else if (d.lim) editLine('cat', d.lim); else if ('more' in d) { const r = b.closest('.row').dataset; editLine(r.g, r.id); }
+  else if (d.lim) editLine('cat', d.lim);
+  else if (d.paid) { const x = m.fix[d.paid], on = !x.p, n = x.n || 'Pago'; change(on ? n + ': pagado' : n + ': vuelve a estar por pagar', () => setPaid(m.fix[d.paid], on)); } else if ('more' in d) { const r = b.closest('.row').dataset; editLine(r.g, r.id); }
   else if (d.rem) { m.r = +d.rem; save(); render(); }
   else if (d.kind) { kind = d.kind; render(); }
   else if (d.cat) { pickCat = d.cat; b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); room(); }
@@ -218,11 +230,11 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   const el = e.target, r = el.closest('.row');
-  if (r && 'p' in el.dataset) { const x = M()[r.dataset.g][r.dataset.id]; if (el.checked) x.p = 1; else { delete x.p; } r.classList.toggle('paid', el.checked); r.querySelector('.am').value = val(eff(x)); save(); hero(); sums($(view === 'mes' ? 'mes' : 'plan')); }
+  if (r && 'p' in el.dataset) { const x = M()[r.dataset.g][r.dataset.id]; setPaid(x, el.checked); r.classList.toggle('paid', el.checked); r.querySelector('.am').value = val(eff(x)); save(); hero(); sums($(view === 'mes' ? 'mes' : 'plan')); }
   else if ('xls' in el.dataset && el.files[0]) { const f = el.files[0]; el.value = ''; openXls(f); }
   else if (el.id === 's-d') { const n = Math.round(num(el.value)); S.set.d = Math.min(28, Math.max(1, n || 1)); K = keyOf(new Date()); el.value = S.set.d; save(); setHint(); }
 });
-document.addEventListener('toggle', e => { const g = e.target.dataset?.gr; if (g) opened[e.target.open ? 'add' : 'delete'](g); }, true);
+document.addEventListener('toggle', e => { if (e.target.classList?.contains('done')) doneOpen = e.target.open; const g = e.target.dataset?.gr; if (g) opened[e.target.open ? 'add' : 'delete'](g); }, true);
 document.addEventListener('submit', e => {
   if (e.target.id !== 'add') return; e.preventDefault(); const m = M(), a = num($('q-a').value), n = $('q-n').value.trim(); if (!a) { note('Pon un importe.'); $('q-a').focus(); return; }
   if (kind === 'i') return change(`${eur(a)} sumados`, () => { m.inc[uid()] = { n: n || 'Ingreso extra', a, f: 0 }; kind = 'g'; });
