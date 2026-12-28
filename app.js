@@ -1,4 +1,4 @@
-const VER = "cuentas-10";
+const VER = "cuentas-11";
 'use strict';
 /* Datos: S.m['2027-01'] = { ok, r: lo que sobró, inc:{id:{n,a,f}}, fix:{id:{n,a,k,p,r,f,u}}, cat:{id:{n,a}}, tx:{id:{d,a,c,n,t}} }
    fix.k: f factura, d deuda, a ahorro · p pagado · r importe real · f:0 no se repite · u último mes */
@@ -110,9 +110,9 @@ function editor() {
   let h = `<div class="seg">${seg}</div><div class="rep" aria-live="polite"></div>`;
   if (step === 'inc') {
     const pk = prevKey(K), pl = pk ? totals(S.m[pk]).left : 0;
-    h += `<div class="gh"><h3>Entra todos los meses</h3><b data-t="always"></b></div>${ents(m.inc).filter(([, x]) => x.f !== 0).map(([i, x]) => row('inc', i, x)).join('')}<button type="button" class="link" data-new="inc">Añadir ingreso fijo</button><p class="hint" style="margin-top:0">Se copian solos al preparar cada mes.</p>
-      <div class="gh"><h3>Solo este mes</h3><b data-t="extra"></b></div>${ents(m.inc).filter(([, x]) => x.f === 0).map(([i, x]) => row('inc', i, x)).join('')}<button type="button" class="link" data-new="extra">Añadir ingreso suelto</button>
-      <label style="margin-top:14px">Sobró del mes anterior<input id="rem" value="${val(m.r)}" placeholder="0,00" inputmode="decimal"></label>${pk && pl > 0 && !m.r ? `<button type="button" class="link" data-rem="${pl}">Usar ${eur(pl)} de ${name(pk)}</button>` : ''}`;
+    h += `<label class="remb"><span><b>Remanente</b><small>Lo que sobró del mes anterior</small></span><input id="rem" value="${val(m.r)}" placeholder="0,00" inputmode="decimal" autocomplete="off"></label>${pk && pl > 0 && !m.r ? `<button type="button" class="link" data-rem="${pl}">Usar ${eur(pl)} que quedaron en ${name(pk)}</button>` : ''}
+      <div class="gh"><h3>Entra todos los meses</h3><b data-t="always"></b></div>${ents(m.inc).filter(([, x]) => x.f !== 0).map(([i, x]) => row('inc', i, x)).join('')}<button type="button" class="link" data-new="inc">Añadir ingreso fijo</button><p class="hint" style="margin-top:0">Se copian solos al preparar cada mes.</p>
+      <div class="gh"><h3>Solo este mes</h3><b data-t="extra"></b></div>${ents(m.inc).filter(([, x]) => x.f === 0).map(([i, x]) => row('inc', i, x)).join('')}<button type="button" class="link" data-new="extra">Añadir ingreso suelto</button>`;
   } else if (step === 'fix') {
     h += '<p class="hint" style="margin-top:16px">No se quitan de lo que tienes hasta que marcas la casilla.</p>';
     h += `<div class="gh"><h3>${KN.f}</h3><b data-t="f"></b></div>${bills(m)}<button type="button" class="link" data-bill>Añadir factura</button>${vals(m.fix).filter(x => x.k === 'f').length < 6 ? '<button type="button" class="btn" data-fill>Poner la lista de facturas habituales</button>' : ''}`;
@@ -126,7 +126,7 @@ const repBar = t => `<span>${repName(t)}</span><b class="${t.end < 0 ? 'warn' : 
 function split(m, t) {
   const k = x => sumBy(vals(m.fix).filter(y => y.k === x), eff), over = r2(t.in - t.all - t.lim - t.end);
   const L = [['Facturas', k('f')], ['Deudas', k('d')], ['Ahorro', k('a')], ['Límites del día a día', t.lim], ['Gastado por encima de los límites', over]].filter(x => x[1]);
-  return `<div class="split"><small>${repName(t)}</small><b class="${t.end < 0 ? 'warn' : ''}">${eur(t.end)}</b><dl><div><dt>Entra</dt><dd>${eur(t.in)}</dd></div>${L.map(([n, a]) => `<div><dt>${n}</dt><dd>−${eur(a)}</dd></div>`).join('')}</dl></div>`;
+  return `<div class="split"><small>${repName(t)}</small><b class="${t.end < 0 ? 'warn' : ''}">${eur(t.end)}</b><dl><div><dt>Ingresos</dt><dd>${eur(t.inc)}</dd></div><div><dt>Remanente</dt><dd>${eur(t.rem)}</dd></div>${L.map(([n, a]) => `<div><dt>${n}</dt><dd>−${eur(a)}</dd></div>`).join('')}</dl></div>`;
 }
 function sums(host) { const m = M(), t = totals(m), rb = host.querySelector('.rep'); if (rb) rb.innerHTML = repBar(t); const o = { always: eur(sumBy(vals(m.inc).filter(x => x.f !== 0), x => x.a)), extra: eur(sumBy(vals(m.inc).filter(x => x.f === 0), x => x.a)), ...Object.fromEntries([...'fda'].map(k => [k, eur(sumBy(vals(m.fix).filter(x => x.k === k), eff))])), cat: eur(sumBy(vals(m.cat), x => x.a)) }; for (const [g] of GR) { const L = vals(m.fix).filter(x => x.k === 'f' && grp(x) === g), p = L.filter(x => x.p).length; o['g:' + g] = eur(sumBy(L, eff)); o['n:' + g] = L.map(x => x.n || 'Sin nombre').join(', ') || 'Sin facturas'; o['q:' + g] = !p ? '' : p === L.length ? 'Todo pagado' : `${p} de ${L.length} pagadas`; } host.querySelectorAll('[data-t]').forEach(e => e.textContent = o[e.dataset.t]); }
 function prepare() {
@@ -204,7 +204,7 @@ function vGeneral() {
     <div class="cols"><div>${split(m, t)}
       ${posSum(m) ? posBox(m, t) + '<button type="button" class="link ed" data-go="posibles">Cambiar posibles ingresos</button>' : ''}
       ${byBank(m)}
-      ${head('Ingresos', eur(t.in), 'inc')}${inc.length || m.r ? `<ul>${inc.map(x => li(x.n || 'Sin nombre', x.f === 0 ? 'Solo este mes' : '', x.a)).join('')}${m.r ? li('Sobró del mes anterior', '', m.r) : ''}</ul>` : none('Sin ingresos.')}
+      ${head('Ingresos', eur(t.in), 'inc')}${`<ul>${li('Remanente', 'Del mes anterior', m.r || 0)}${inc.map(x => li(x.n || 'Sin nombre', x.f === 0 ? 'Solo este mes' : '', x.a)).join('')}</ul>`}
       ${head('Facturas', tot(F), 'fix')}${GR.map(([g, n]) => box(g, n, F.filter(x => grp(x) === g))).join('') || none('Sin importes todavía.')}
       ${head('Deudas y ahorro', tot([...D, ...A]), 'fix')}${box('d', 'Deudas', D) + box('a', 'Ahorro', A) || none('Sin deudas ni ahorro.')}</div>
     <div>${head('Límites del día a día', eur(t.lim), 'cat')}${limits(m, t)}
@@ -230,7 +230,7 @@ function vAnio() {
   el.innerHTML = `<div class="sum four"><div><small>Ha entrado</small><b>${eur(I)}</b></div><div><small>Ha salido</small><b>${eur(O)}</b></div><div><small>Diferencia</small><b class="${I < O ? 'warn' : ''}">${eur(I - O)}</b></div><div><small>Ahorrado</small><b>${eur(sumBy(R, x => x.a))}</b></div></div>
    <h3>Mes a mes</h3><p class="lg"><span><i style="background:var(--s1)"></i>Entra</span><span><i style="background:var(--s2)"></i>Sale</span></p><svg id="chart" role="img" aria-label="Lo que entra y lo que sale cada mes. Los datos están en la tabla."></svg>
    <div class="scroll"><table><tr><th>Mes</th><th>Entra</th><th>Sale</th><th>Queda</th></tr>${R.map(x => `<tr><td>${cap(name(x.k))}</td><td>${eur(x.in)}</td><td>${eur(out(x))}</td><td class="${x.left < 0 ? 'warn' : ''}">${eur(x.left)}</td></tr>`).join('')}</table></div>
-   <p class="hint">«Sale» cuenta los gastos y los fijos marcados como pagados. «Entra» incluye lo que sobró del mes anterior.</p>
+   <p class="hint">«Sale» cuenta los gastos y los fijos marcados como pagados. «Entra» incluye el remanente del mes anterior.</p>
    <h3>Facturas por grupo</h3>${ents(bg).sort((a, b) => b[1] - a[1]).map(([g, a], i, L) => `<div class="cat"><div><b>${GN[g]}</b><span>${eur(a)}</span></div><span class="lvl"><u style="width:${a / L[0][1] * 100}%"></u></span></div>`).join('') || '<p class="hint">Sin facturas pagadas este año.</p>'}
    <h3>En qué se va más</h3>${top.map(([n, a]) => `<div class="cat"><div><b>${esc(n)}</b><span>${eur(a)}</span></div><span class="lvl"><u style="width:${a / max * 100}%"></u></span></div>`).join('')}`;
   const c = $('chart'), W = c.clientWidth || 340, H = 210, hi = Math.max(1, ...R.map(x => Math.max(x.in, out(x)))), stp = [250, 500, 1000, 2000, 5000, 10000, 50000].find(s => hi / s <= 4) || hi, topv = Math.ceil(hi / stp) * stp, Y = v => H - 24 - Math.max(0, v) / topv * (H - 40), L = 44, sw = (W - L) / R.length, bw = Math.min(16, sw / 2 - 3);
