@@ -1,4 +1,4 @@
-const VER = "cuentas-9";
+const VER = "cuentas-10";
 'use strict';
 /* Datos: S.m['2027-01'] = { ok, r: lo que sobró, inc:{id:{n,a,f}}, fix:{id:{n,a,k,p,r,f,u}}, cat:{id:{n,a}}, tx:{id:{d,a,c,n,t}} }
    fix.k: f factura, d deuda, a ahorro · p pagado · r importe real · f:0 no se repite · u último mes */
@@ -202,12 +202,23 @@ function vGeneral() {
   const none = s => `<p class="hint">${s}</p>`;
   el.innerHTML = `${m.ok ? '' : start}<div class="sum four"><div><small>Tienes ahora</small><b class="${t.left < 0 ? 'warn' : ''}">${eur(t.left)}</b></div><div><small>Pagado</small><b>${eur(t.fix)}</b></div><div><small>Por pagar</small><b>${eur(t.due)}</b></div><div><small>Gastado día a día</small><b>${eur(t.sp)}</b></div></div>
     <div class="cols"><div>${split(m, t)}
+      ${posSum(m) ? posBox(m, t) + '<button type="button" class="link ed" data-go="posibles">Cambiar posibles ingresos</button>' : ''}
       ${byBank(m)}
       ${head('Ingresos', eur(t.in), 'inc')}${inc.length || m.r ? `<ul>${inc.map(x => li(x.n || 'Sin nombre', x.f === 0 ? 'Solo este mes' : '', x.a)).join('')}${m.r ? li('Sobró del mes anterior', '', m.r) : ''}</ul>` : none('Sin ingresos.')}
       ${head('Facturas', tot(F), 'fix')}${GR.map(([g, n]) => box(g, n, F.filter(x => grp(x) === g))).join('') || none('Sin importes todavía.')}
       ${head('Deudas y ahorro', tot([...D, ...A]), 'fix')}${box('d', 'Deudas', D) + box('a', 'Ahorro', A) || none('Sin deudas ni ahorro.')}</div>
     <div>${head('Límites del día a día', eur(t.lim), 'cat')}${limits(m, t)}
       ${head('Últimos gastos', eur(t.sp), 'gastos')}${tx.slice(0, 6).map(([i, x]) => `<button type="button" class="tx" data-tx="${esc(i)}"><span><b>${esc(x.n || m.cat[x.c]?.n || 'Sin categoría')}</b><small>${esc(m.cat[x.c]?.n || 'Sin categoría')}, ${shortD(new Date(x.d + 'T12:00'))}</small></span><span>${eur(x.a)}</span></button>`).join('') || none('Todavía no hay ninguno.')}</div></div>`;
+}
+/* posibles ingresos: m.pos = { id: { n, a } }. No entran en ningún total hasta que llegan */
+const posSum = m => sumBy(vals(m?.pos), x => x.a);
+function posBox(m, t) { const p = posSum(m), z = r2(t.end + p); return `<div class="maybe"><small>Posibles ingresos, sin contar</small><b>${eur(p)}</b><dl><div><dt>Te queda sin contarlos</dt><dd class="${t.end < 0 ? 'warn' : ''}">${eur(t.end)}</dd></div><div><dt>Si llegan todos</dt><dd class="${z < 0 ? 'warn' : ''}">${eur(z)}</dd></div></dl></div>`; }
+function vPosibles() {
+  const m = M(), el = $('posibles'); if (!m) { el.innerHTML = `<div class="empty"><b>${cap(name(K))} está sin empezar</b></div><a class="btn go" href="#mes">Preparar ${name(K)}</a>`; return; }
+  const L = ents(m.pos);
+  el.innerHTML = `<p class="hint">Dinero que quizá llegue este mes. No se suma a tus cuentas hasta que pulses «Ya ha llegado».</p><div id="pos-t">${posBox(m, totals(m))}</div>
+    ${L.length ? '<h3>Lo que puede llegar</h3>' : ''}${L.map(([i, x]) => { const l = esc(x.n || 'posible ingreso'); return `<div class="pos"><div class="row" data-g="pos" data-id="${esc(i)}"><input data-f="n" value="${esc(x.n)}" placeholder="De dónde vendría" aria-label="De dónde vendría" autocomplete="off"><input class="am" data-f="a" value="${val(x.a)}" placeholder="0,00" inputmode="decimal" aria-label="Importe de ${l}" autocomplete="off"><button type="button" class="ic" data-posdel="${esc(i)}" aria-label="Quitar ${l}">×</button></div><button type="button" class="link ed" data-got="${esc(i)}" aria-label="Ya ha llegado: ${l}">Ya ha llegado</button></div>`; }).join('')}
+    <button type="button" class="btn" data-new="pos" style="margin-top:14px">Añadir posible ingreso</button>`;
 }
 function vAnio() {
   const y = K.slice(0, 4), ks = Object.keys(S.m).filter(k => k.startsWith(y)).sort(), el = $('anio');
@@ -233,9 +244,9 @@ function setHint() { const [a, b] = span(K); $('s-dh').textContent = `${cap(name
 function vAjustes() { if (document.activeElement !== $('s-d')) $('s-d').value = S.set.d; setHint(); $('gh-off').hidden = !!gh; $('gh-on').hidden = !gh; if (gh) $('gh-n').textContent = gh.repo; }
 function render() {
   document.querySelectorAll('[data-mon]').forEach(e => e.innerHTML = arrows(cap(name(K, 1)), 'data-m'));
-  ({ mes: vMes, general: vGeneral, gastos: vGastos, plan: vPlan, anio: vAnio, ajustes: vAjustes })[view]();
+  ({ mes: vMes, general: vGeneral, gastos: vGastos, plan: vPlan, posibles: vPosibles, anio: vAnio, ajustes: vAjustes })[view]();
 }
-function route() { const v = location.hash.slice(1), all = ['mes', 'general', 'gastos', 'plan', 'anio', 'ajustes']; view = all.includes(v) ? v : 'mes'; all.forEach((x, i) => { $('v-' + x).hidden = x !== view; const a = document.querySelector(`nav a[href="#${x}"]`); x === view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); if (x === view) a.parentNode.style.setProperty('--i', i); }); scrollTo(0, 0); render(); }
+function route() { const v = location.hash.slice(1), all = ['mes', 'general', 'gastos', 'plan', 'posibles', 'anio', 'ajustes']; view = all.includes(v) ? v : 'mes'; all.forEach((x, i) => { $('v-' + x).hidden = x !== view; const a = document.querySelector(`nav a[href="#${x}"]`); x === view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); if (x === view) a.parentNode.style.setProperty('--i', i); }); scrollTo(0, 0); render(); }
 
 /* ventanas */
 let onSave; function ask(html, fn, del) { $('dform').innerHTML = html + `<div class="foot"><button type="button" class="btn" data-close>Cancelar</button><button class="btn go" value="ok">Guardar</button>${del ? `<button type="button" class="link warn" data-del>${del[0]}</button>` : ''}</div>`; onSave = fn; $('dform').querySelector('[data-del]')?.addEventListener('click', () => { $('dlg').close(); del[1](); }); $('dlg').showModal(); }
@@ -261,10 +272,12 @@ document.addEventListener('click', e => {
   else if ('prep' in d) prepare();
   else if (d.step) { step = d.step; render(); }
   else if ('next' in d) { if (step === 'cat') { m.ok = 1; for (const g of ['inc', 'fix', 'cat']) for (const [i, x] of ents(m[g])) if (!x.n.trim() || (g === 'inc' && !x.a)) delete m[g][i]; step = 'inc'; save(); note(`${cap(name(K))} en marcha`); } else step = step === 'inc' ? 'fix' : 'cat'; render(); scrollTo({ top: view === 'mes' && innerWidth < 900 && !m.ok ? $('mes').offsetTop : 0 }); }
-  else if (d.new) { const g = 'fda'.includes(d.new) ? 'fix' : d.new === 'extra' ? 'inc' : d.new, id = uid(); m[g][id] = { n: '', a: 0, ...(g === 'fix' ? { k: d.new, ...(d.in ? { g: d.in } : {}) } : d.new === 'extra' ? { f: 0 } : {}) }; save(); render(); document.querySelector(`#v-${view} [data-id="${id}"] [data-f=n]`)?.focus(); }
+  else if (d.new) { const g = 'fda'.includes(d.new) ? 'fix' : d.new === 'extra' ? 'inc' : d.new, id = uid(); m[g] ||= {}; m[g][id] = { n: '', a: 0, ...(g === 'fix' ? { k: d.new, ...(d.in ? { g: d.in } : {}) } : d.new === 'extra' ? { f: 0 } : {}) }; save(); render(); document.querySelector(`#v-${view} [data-id="${id}"] [data-f=n]`)?.focus(); }
   else if ('bill' in d) newBill(); else if ('fill' in d) change('Lista añadida', () => Object.assign(m.fix, starter(m.fix)));
   else if ('pay' in d) { step = 'fix'; if (view === 'plan') render(); else location.hash = '#plan'; }
-  else if (d.go) { if (d.go === 'gastos') location.hash = '#gastos'; else { step = d.go; location.hash = '#plan'; } }
+  else if (d.go) { if (d.go === 'gastos' || d.go === 'posibles') location.hash = '#' + d.go; else { step = d.go; location.hash = '#plan'; } }
+  else if (d.posdel) change('Posible ingreso quitado', () => delete M().pos[d.posdel]);
+  else if (d.got) { const y = m.pos[d.got]; if (!y.a) return note('Pon primero el importe.'); change(eur(y.a) + ' sumados a tus ingresos', () => { m.inc[d.got] = { n: y.n.trim() || 'Ingreso extra', a: y.a, f: 0 }; delete m.pos[d.got]; }); }
   else if ('banks' in d) editBanks(); else if ('asg' in d) assign();
   else if (d.lim) editLine('cat', d.lim);
   else if (d.paid) { const x = m.fix[d.paid], on = !x.p, n = x.n || 'Pago'; change(on ? n + ': pagado' : n + ': vuelve a estar por pagar', () => setPaid(m.fix[d.paid], on)); } else if ('more' in d) { const r = b.closest('.row').dataset; editLine(r.g, r.id); }
@@ -280,7 +293,7 @@ document.addEventListener('input', e => {
   const el = e.target, r = el.closest('.row'), m = M();
   if (r && el.dataset.f) { const x = m[r.dataset.g][r.dataset.id]; if (el.dataset.f === 'n') { if (x.k === 'f' && !x.g) x.g = grp(x); x.n = el.value; } else if (x.p && x.r) x.r = num(el.value); else x.a = num(el.value); }
   else if (el.id === 'rem') m.r = num(el.value); else if (el.id === 'g-q') { query = el.value; vLista(); return; } else if (el.id === 'q-a') { room(); return; } else return;
-  save(); hero(); sums($(view === 'mes' ? 'mes' : 'plan'));
+  save(); if (view === 'posibles') { $('pos-t').innerHTML = posBox(m, totals(m)); return; } hero(); sums($(view === 'mes' ? 'mes' : 'plan'));
 });
 document.addEventListener('change', e => {
   const el = e.target, r = el.closest('.row');
@@ -345,12 +358,12 @@ async function readXls(file) {
 async function openXls(file) {
   note('Leyendo el Excel…'); let L; try { L = await readXls(file); } catch (e) { return note(e.message === 'hojas' ? 'No encuentro hojas con tu plantilla de meses.' : 'No he podido leer ese archivo. Tiene que ser .xlsx.'); } $('toast').hidden = true;
   ask(`<h2>Meses del Excel</h2><p>Marca los que quieras traer. Las copias van sin marcar.</p>${L.map((s, i) => `<label class="chk"><input type="checkbox" data-i="${i}" data-k="${s.k}" ${s.copy ? '' : 'checked'}><span>${esc(nice(s.nm))} ${s.k.slice(0, 4)}<small>${Object.keys(s.m.tx).length} gastos, ${eur(totals(s.m).in)} de ingresos${S.m[s.k] ? '. Sustituye al que ya tienes' : ''}</small></span></label>`).join('')}`,
-    () => { const on = [...$('dform').querySelectorAll('[data-i]:checked')]; if (!on.length) { note('Marca algún mes.'); return false; } change(`${on.length} ${on.length === 1 ? 'mes cargado' : 'meses cargados'}`, () => { const bm = bankMap(); for (const c of on) { const m = S.m[c.dataset.k] = L[c.dataset.i].m; for (const g of ['fix', 'cat']) for (const x of vals(m[g])) { const b = bm[g + bare(x.n)]; if (b) x.b = b; } } }); location.hash = '#mes'; });
+    () => { const on = [...$('dform').querySelectorAll('[data-i]:checked')]; if (!on.length) { note('Marca algún mes.'); return false; } change(`${on.length} ${on.length === 1 ? 'mes cargado' : 'meses cargados'}`, () => { const bm = bankMap(); for (const c of on) { const pos = S.m[c.dataset.k]?.pos, m = S.m[c.dataset.k] = L[c.dataset.i].m; if (pos) m.pos = pos; for (const g of ['fix', 'cat']) for (const x of vals(m[g])) { const b = bm[g + bare(x.n)]; if (b) x.b = b; } } }); location.hash = '#mes'; });
   $('dform').querySelector('.go').textContent = 'Cargar'; $('dform').onchange = e => { const c = e.target; if (c.dataset?.i && c.checked) $('dform').querySelectorAll(`[data-k="${c.dataset.k}"]`).forEach(o => { if (o !== c) o.checked = false; }); };
 }
 
 /* copia de seguridad */
-const valid = o => o && o.v === 1 && o.set && Number.isFinite(o.set.d) && o.m && typeof o.m === 'object' && ents(o.m).every(([k, m]) => /^\d{4}-\d\d$/.test(k) && m && ['inc', 'fix', 'cat', 'tx'].every(g => !m[g] || typeof m[g] === 'object'));
+const valid = o => o && o.v === 1 && o.set && Number.isFinite(o.set.d) && o.m && typeof o.m === 'object' && ents(o.m).every(([k, m]) => /^\d{4}-\d\d$/.test(k) && m && ['inc', 'fix', 'cat', 'tx', 'pos'].every(g => !m[g] || typeof m[g] === 'object'));
 function norm(o) { for (const m of vals(o.m)) for (const g of ['inc', 'fix', 'cat', 'tx']) m[g] ||= {}; return o; }
 $('bk').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' })); a.download = `cuentas-${iso(new Date())}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); };
 $('rs').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; let o; try { o = JSON.parse(await f.text()); } catch {} if (!valid(o)) return note('Ese archivo no es una copia de esta app.'); change('Copia recuperada', () => { S = norm(o); }); };
