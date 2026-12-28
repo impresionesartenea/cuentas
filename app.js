@@ -1,0 +1,278 @@
+const VER = "cuentas-1";
+'use strict';
+/* Datos: S.m['2027-01'] = { ok, r: lo que sobró, inc:{id:{n,a,f}}, fix:{id:{n,a,k,p,r,f,u}}, cat:{id:{n,a}}, tx:{id:{d,a,c,n,t}} }
+   fix.k: f factura, d deuda, a ahorro · p pagado · r importe real · f:0 no se repite · u último mes */
+const $ = id => document.getElementById(id), KEY = 'cuentas-datos', GK = 'cuentas-gh', BK = 'cuentas-base';
+const MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch { return d; } };
+const fresh = () => ({ v: 1, set: { d: 25 }, m: {} });
+let S = read(KEY, null) || fresh(), gh = read(GK, null), K, view = 'mes', step = 'inc', kind = 'g', pickCat = '', filter = '', query = '', drawn = '';
+const clone = o => JSON.parse(JSON.stringify(o)), vals = o => Object.values(o || {}), ents = o => Object.entries(o || {});
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`), cap = s => s[0].toUpperCase() + s.slice(1);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6), pad = n => String(n).padStart(2, '0'), r2 = n => Math.round(n * 100) / 100;
+const nf = new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: 'always' });
+const eur = n => nf.format(r2(n) || 0) + ' €', val = n => n ? nf.format(n).replace(/\./g, '') : '';
+const sumBy = (a, f) => r2(a.reduce((t, x) => t + (f(x) || 0), 0));
+function num(t) { t = String(t).replace(/[^\d,.-]/g, ''); if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.'); else if (/^-?\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, ''); const n = parseFloat(t); return Number.isFinite(n) ? r2(n) : 0; }
+
+/* meses: con inicio después del 15, «enero» empieza en diciembre */
+const shift = (k, n) => { const [y, m] = k.split('-').map(Number), d = new Date(y, m - 1 + n, 1); return d.getFullYear() + '-' + pad(d.getMonth() + 1); };
+const iso = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const name = (k, y) => MES[+k.slice(5) - 1] + (y ? ' ' + k.slice(0, 4) : '');
+function span(k) { const [y, m] = k.split('-').map(Number), d = S.set.d, o = d > 15 ? 2 : 1; return [new Date(y, m - o, d), new Date(y, m - o + 1, d - 1)]; }
+function keyOf(dt) { const k = dt.getFullYear() + '-' + pad(dt.getMonth() + 1), d = dt.getDate(); return S.set.d > 15 ? (d >= S.set.d ? shift(k, 1) : k) : (d < S.set.d ? shift(k, -1) : k); }
+const shortD = d => d.getDate() + ' ' + MES[d.getMonth()].slice(0, 3);
+K = keyOf(new Date());
+
+const eff = x => x.p && x.r ? x.r : x.a || 0;
+function totals(m) {
+  const fx = k => sumBy(vals(m?.fix).filter(x => x.k === k), eff), t = { inc: sumBy(vals(m?.inc), x => x.a), rem: m?.r || 0, f: fx('f'), d: fx('d'), a: fx('a'), sp: sumBy(vals(m?.tx), x => x.a), by: {} };
+  for (const x of vals(m?.tx)) t.by[x.c] = r2((t.by[x.c] || 0) + x.a);
+  t.in = r2(t.inc + t.rem); t.fix = r2(t.f + t.d + t.a); t.left = r2(t.in - t.fix - t.sp); t.due = sumBy(vals(m?.fix).filter(x => !x.p), x => x.a);
+  t.end = r2(t.in - t.fix - sumBy(ents(m?.cat), ([id, c]) => Math.max(c.a || 0, t.by[id] || 0)) - sumBy(ents(t.by).filter(([id]) => !m.cat[id]), e => e[1])); return t;
+}
+const M = () => S.m[K], prevKey = k => Object.keys(S.m).filter(x => x < k && S.m[x].ok).sort().pop();
+function save(quiet) { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { note('No queda sitio para guardar en este dispositivo.'); } if (!quiet) later(); }
+let tT; function note(t, undo) { const el = $('toast'); el.innerHTML = `<span>${esc(t)}</span>${undo ? '<button type="button">Deshacer</button>' : ''}`; el.hidden = true; void el.offsetWidth; el.hidden = false; if (undo) el.querySelector('button').onclick = () => { undo(); el.hidden = true; }; clearTimeout(tT); tT = setTimeout(() => el.hidden = true, undo ? 7000 : 3800); }
+function change(text, fn) { const old = JSON.stringify(S); fn(); save(); render(); note(text, () => { S = JSON.parse(old); save(); render(); }); }
+
+/* tarro impreso por capas: lo verde es lo que queda */
+function jar(t) {
+  const el = $('jar'), W = el.clientWidth || 340, H = 236, N = 41, st = 5.4, cx = Math.min(W * .27, 150), hw = Math.min(W * .25, 118);
+  const parts = [['Queda', Math.max(0, t.left), '#baecc9'], ['Gastos', t.sp, '#f2ecf8'], ['Ahorro', t.a, '#8fd0e8'], ['Deudas', t.d, '#ff9dbd'], ['Facturas', t.f, '#a384dc']].filter(p => p[1] > 0), tot = parts.reduce((s, p) => s + p[1], 0);
+  let acc = 0, from = 0; for (const p of parts) { acc += p[1]; p.i = from; p.j = Math.max(from + 1, Math.round(acc / tot * N)); from = p.j; }
+  const w = i => { const u = i / (N - 1); return hw * (u < .06 ? .86 + u * 2.3 : u < .7 ? 1 : u < .86 ? 1 - .36 * (1 - Math.cos((u - .7) / .16 * Math.PI)) / 2 : u > .93 ? .72 : .64); }, y = i => H - 6 - i * st;
+  let s = ''; for (let i = 0; i < N; i++) { const p = parts.find(p => i >= p.i && i < p.j); s += `<path class="ly" style="--n:${i}" d="M${cx - w(i)} ${y(i)}H${cx + w(i)}" stroke="${p ? p[2] : '#ffffff24'}" stroke-width="4" stroke-linecap="round"/>`; }
+  let last = H + 30; const X = cx + hw + Math.min(34, W * .07);
+  for (const [n, p] of parts.entries()) { const mid = (p.i + Math.min(p.j, N) - 1) / 2; p.y = Math.min(y(mid), last - 41, H - 22); p.y = Math.max(p.y, 14 + (parts.length - 1 - n) * 41); last = p.y; s += `<path d="M${cx + w(mid) + 7} ${y(mid)}L${X - 7} ${p.y}" stroke="#ffffff55" fill="none"/><circle cx="${X}" cy="${p.y - 1}" r="4" fill="${p[2]}"/><text x="${X + 12}" y="${p.y + 1}">${p[0]}</text><text class="v" x="${X + 12}" y="${p.y + 19}">${eur(p[1])}</text>`; }
+  if (!parts.length) s += `<text x="${X}" y="${H / 2 - 6}">Vacío: pon primero</text><text x="${X}" y="${H / 2 + 14}">lo que entra</text>`;
+  el.setAttribute('viewBox', `0 0 ${W} ${H}`); el.innerHTML = s; el.setAttribute('aria-label', parts.map(p => p[0] + ' ' + eur(p[1])).join(', ') || 'Tarro vacío');
+  el.classList.toggle('build', drawn !== K); drawn = K; // solo se imprime al cambiar de mes
+}
+function hero() { const t = totals(M()), past = K < keyOf(new Date()); $('plabel').textContent = t.left < 0 ? 'Te has pasado' : past ? `En ${name(K)} te quedaron` : `Te quedan en ${name(K)}`; $('left').textContent = eur(t.left); $('left').className = t.left < 0 ? 'neg' : ''; $('k1').textContent = eur(t.in); $('k2').textContent = eur(t.fix); $('k3').textContent = eur(t.sp); jar(t); }
+
+/* editor de ingresos, fijos y límites */
+const KN = { f: 'Facturas', d: 'Deudas', a: 'Ahorro' };
+function row(g, id, x) { const l = esc(x.n || 'nueva línea'); return `<div class="row ${g === 'fix' ? 'ck' : ''} ${x.p ? 'paid' : ''}" data-g="${g}" data-id="${esc(id)}">${g === 'fix' ? `<input type="checkbox" data-p ${x.p ? 'checked' : ''} aria-label="Pagado: ${l}">` : ''}<input data-f="n" value="${esc(x.n)}" placeholder="Nombre" aria-label="Nombre" autocomplete="off"><input class="am" data-f="a" value="${val(g === 'fix' ? eff(x) : x.a)}" placeholder="0,00" inputmode="decimal" aria-label="Importe de ${l}" autocomplete="off"><button type="button" class="ic" data-more aria-label="Opciones de ${l}">⋯</button></div>`; }
+function editor() {
+  const m = M(), seg = [['inc', 'Ingresos'], ['fix', 'Fijos'], ['cat', 'Límites']].map(([k, n]) => `<button type="button" data-step="${k}" aria-pressed="${step === k}">${n}</button>`).join('');
+  let h = `<div class="seg">${seg}</div>`;
+  if (step === 'inc') {
+    const pk = prevKey(K), pl = pk ? totals(S.m[pk]).left : 0;
+    h += `<div class="gh"><h3>Lo que entra</h3><b data-t="inc"></b></div>${ents(m.inc).map(([i, x]) => row('inc', i, x)).join('')}<button type="button" class="link" data-new="inc">Añadir ingreso</button>
+      <label style="margin-top:14px">Sobró del mes anterior<input id="rem" value="${val(m.r)}" placeholder="0,00" inputmode="decimal"></label>${pk && pl > 0 && !m.r ? `<button type="button" class="link" data-rem="${pl}">Usar ${eur(pl)} de ${name(pk)}</button>` : ''}`;
+  } else if (step === 'fix') {
+    h += '<p class="hint" style="margin-top:16px">Se restan desde el primer día. Marca la casilla cuando se paguen.</p>';
+    for (const k of 'fda') h += `<div class="gh"><h3>${KN[k]}</h3><b data-t="${k}"></b></div>${ents(m.fix).filter(([, x]) => x.k === k).map(([i, x]) => row('fix', i, x)).join('')}<button type="button" class="link" data-new="${k}">Añadir ${{ f: 'factura', d: 'deuda', a: 'ahorro' }[k]}</button>`;
+  } else h += `<div class="gh"><h3>Cuánto quieres gastar como mucho</h3><b data-t="cat"></b></div>${ents(m.cat).map(([i, x]) => row('cat', i, x)).join('')}<button type="button" class="link" data-new="cat">Añadir categoría</button><p class="hint" data-t="end"></p>`;
+  return h;
+}
+function sums(host) { const m = M(), t = totals(m), o = { inc: eur(t.inc), f: eur(t.f), d: eur(t.d), a: eur(t.a), cat: eur(sumBy(vals(m.cat), x => x.a)), end: `Si gastas todo eso, te quedarían ${eur(t.end)}.` }; host.querySelectorAll('[data-t]').forEach(e => e.textContent = o[e.dataset.t]); }
+function prepare() {
+  const pk = prevKey(K), p = S.m[pk], keep = o => Object.fromEntries(ents(o).filter(([, x]) => x.f !== 0 && (!x.u || x.u >= K)).map(([i, x]) => { const y = { ...x }; delete y.p; delete y.r; return [i, y]; }));
+  S.m[K] = p ? { inc: keep(p.inc), fix: keep(p.fix), cat: clone(p.cat), tx: {} } : { inc: { sueldo: { n: 'Sueldo', a: 0 } }, fix: { alquiler: { n: 'Alquiler o hipoteca', a: 0, k: 'f' }, luz: { n: 'Luz', a: 0, k: 'f' } }, cat: { comida: { n: 'Comida', a: 0 }, transporte: { n: 'Transporte', a: 0 }, varios: { n: 'Gastos varios', a: 0 } }, tx: {} };
+  delete S.m[K].cat['sin-categoria']; step = 'inc'; save(); render();
+}
+
+function vMes() {
+  const m = M(), now = keyOf(new Date()), el = $('mes'); hero();
+  if (!m) { const pk = prevKey(K); el.innerHTML = `<div class="empty"><b>${cap(name(K))} está sin empezar</b><br>${pk ? `Parto de los ingresos y gastos fijos de ${name(pk)} y tú corriges lo que cambie.` : 'Primero pones lo que entra, después los gastos fijos y luego apuntas lo que vayáis gastando.'}</div><button type="button" class="btn go" data-prep>Preparar ${name(K)}</button>${Object.keys(S.m).length ? '' : '<label class="btn up" style="margin-top:10px"><input type="file" data-xls accept=".xlsx"><span>Cargar mi Excel</span></label>'}`; return; }
+  if (!m.ok) { el.innerHTML = `<h2>Prepara ${name(K)}</h2>${editor()}<div class="do"><button type="button" class="btn go" data-next>${{ inc: 'Siguiente: gastos fijos', fix: 'Siguiente: límites', cat: `Empezar ${name(K)}` }[step]}</button></div>`; sums(el); return; }
+  const t = totals(m), [a, b] = span(K), today = new Date(), days = Math.max(1, Math.ceil((b - today) / 864e5) + 1), cats = ents(m.cat);
+  if (!m.cat[pickCat]) pickCat = '';
+  el.innerHTML = `<h2>Apuntar</h2><div class="seg"><button type="button" data-kind="g" aria-pressed="${kind === 'g'}">Gasto</button><button type="button" data-kind="i" aria-pressed="${kind === 'i'}">Ingreso extra</button></div>
+    <form id="add"><label class="big" style="margin-top:16px">Importe<input id="q-a" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
+    ${kind === 'g' ? `<div class="chips" role="group" aria-label="Categoría">${cats.map(([i, c]) => `<button type="button" data-cat="${esc(i)}" aria-pressed="${i === pickCat}">${esc(c.n)}</button>`).join('')}</div>` : ''}
+    <div class="grid" style="margin-top:14px;${kind === 'i' ? 'grid-template-columns:1fr' : ''}"><label>${kind === 'g' ? 'Dónde o en qué' : 'De dónde viene'}<input id="q-n" autocomplete="off"></label>${kind === 'g' ? `<label>Fecha<input id="q-d" type="date" value="${K === now ? iso(today) : iso(K < now ? b : a)}"></label>` : ''}</div>
+    <div class="do"><button class="btn go">${kind === 'g' ? 'Apuntar gasto' : 'Sumar ingreso'}</button></div></form>
+    <div class="sum"><div><small>${K === now ? `Al día hasta el ${shortD(b)}` : 'Fijos sin marcar como pagados'}</small><b>${eur(K === now ? Math.max(0, t.left) / days : t.due)}</b></div><div><small>Si gastas todo lo previsto, quedan</small><b class="${t.end < 0 ? 'warn' : ''}">${eur(t.end)}</b></div></div>
+    <h3>Por categoría</h3>${cats.map(([i, c]) => { const s = t.by[i] || 0, o = c.a && s > c.a; return `<div class="cat"><div><b>${esc(c.n)}</b><span>${eur(s)}${c.a ? ` <small style="display:inline">de ${eur(c.a)}</small>` : ''}</span></div><span class="lvl ${o ? 'over' : ''}"><u style="width:${c.a ? Math.min(100, s / c.a * 100) : 0}%"></u></span><small class="${o ? 'warn' : ''}">${!c.a ? 'Sin límite' : o ? `Pasado en ${eur(s - c.a)}` : `Quedan ${eur(c.a - s)}`}</small></div>`; }).join('') || '<p class="hint">Añade categorías en Plan, Límites.</p>'}`;
+}
+function vGastos() {
+  const m = M(), el = $('gastos'); if (!m) { el.innerHTML = `<div class="empty"><b>No hay gastos en ${name(K)}</b><br>Empieza el mes desde la pestaña Mes.</div>`; return; }
+  const t = totals(m), ids = Object.keys(t.by).sort((a, b) => t.by[b] - t.by[a]); if (!t.by[filter]) filter = '';
+  if (!$('g-q')) el.innerHTML = '<input id="g-q" type="search" placeholder="Busca: mercadona, farmacia…" aria-label="Buscar gasto"><div class="chips line" id="g-c"></div><div id="g-l"></div>';
+  $('g-q').value = query; const cn = c => m.cat[c]?.n || 'Sin categoría';
+  $('g-c').innerHTML = `<button type="button" data-fil="" aria-pressed="${!filter}">Todos</button>` + ids.map(i => `<button type="button" data-fil="${esc(i)}" aria-pressed="${filter === i}">${esc(cn(i))}</button>`).join('');
+  const plain = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), q = plain(query), L = ents(m.tx).filter(([, x]) => (!filter || x.c === filter) && (!q || plain((x.n || '') + ' ' + cn(x.c)).includes(q))).sort(([, a], [, b]) => b.d.localeCompare(a.d) || b.t - a.t);
+  let h = `<div class="day" style="color:var(--ink)"><span>${L.length} ${L.length === 1 ? 'gasto' : 'gastos'}</span><span>${eur(sumBy(L, e => e[1].a))}</span></div>`, d = '';
+  for (const [i, x] of L) { if (x.d !== d) { d = x.d; const D = new Date(d + 'T12:00'); h += `<div class="day"><span>${cap(D.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' }))}</span><span>${eur(sumBy(L.filter(e => e[1].d === d), e => e[1].a))}</span></div>`; } h += `<button type="button" class="tx" data-tx="${esc(i)}"><span><b>${esc(x.n || cn(x.c))}</b>${x.n ? `<small>${esc(cn(x.c))}</small>` : ''}</span><span>${eur(x.a)}</span></button>`; }
+  $('g-l').innerHTML = L.length ? h : `<div class="empty"><b>Nada por aquí</b><br>${query || filter ? 'Prueba con otra búsqueda.' : 'Los gastos que apuntes en Mes aparecerán aquí.'}</div>`;
+}
+function vPlan() { const el = $('plan'); if (!M()) { el.innerHTML = `<div class="empty"><b>${cap(name(K))} está sin empezar</b></div><button type="button" class="btn go" data-prep>Preparar ${name(K)}</button>`; return; } el.innerHTML = editor() + `<div class="do"><button type="button" class="link warn" data-delm>Borrar ${name(K, 1)}</button></div>`; sums(el); }
+function vAnio() {
+  const y = K.slice(0, 4), ks = Object.keys(S.m).filter(k => k.startsWith(y)).sort(), el = $('anio');
+  $('ymon').innerHTML = arrows(y, 'data-y');
+  if (!ks.length) { el.innerHTML = `<div class="empty"><b>Sin meses en ${y}</b></div>`; return; }
+  const R = ks.map(k => ({ k, ...totals(S.m[k]) })), out = x => r2(x.fix + x.sp), I = sumBy(R, x => x.in - x.rem), O = sumBy(R, out), by = {};
+  for (const k of ks) { const m = S.m[k], add = (n, a) => { if (a) { const i = n.trim().toLowerCase(); (by[i] ||= [n.trim(), 0])[1] += a; } }; vals(m.fix).forEach(x => add(x.n, eff(x))); vals(m.tx).forEach(x => add(m.cat[x.c]?.n || 'Sin categoría', x.a)); }
+  const top = vals(by).sort((a, b) => b[1] - a[1]).slice(0, 10), max = top[0]?.[1] || 1;
+  el.innerHTML = `<div class="sum four"><div><small>Ha entrado</small><b>${eur(I)}</b></div><div><small>Ha salido</small><b>${eur(O)}</b></div><div><small>Diferencia</small><b class="${I < O ? 'warn' : ''}">${eur(I - O)}</b></div><div><small>Ahorrado</small><b>${eur(sumBy(R, x => x.a))}</b></div></div>
+   <h3>Mes a mes</h3><p class="lg"><span><i style="background:var(--s1)"></i>Entra</span><span><i style="background:var(--s2)"></i>Sale</span></p><svg id="chart" role="img" aria-label="Lo que entra y lo que sale cada mes. Los datos están en la tabla."></svg>
+   <div class="scroll"><table><tr><th>Mes</th><th>Entra</th><th>Sale</th><th>Queda</th></tr>${R.map(x => `<tr><td>${cap(name(x.k))}</td><td>${eur(x.in)}</td><td>${eur(out(x))}</td><td class="${x.left < 0 ? 'warn' : ''}">${eur(x.left)}</td></tr>`).join('')}</table></div>
+   <p class="hint">«Sale» cuenta los fijos aunque no estén marcados como pagados. «Entra» incluye lo que sobró del mes anterior.</p>
+   <h3>En qué se va más</h3>${top.map(([n, a]) => `<div class="cat"><div><b>${esc(n)}</b><span>${eur(a)}</span></div><span class="lvl"><u style="width:${a / max * 100}%"></u></span></div>`).join('')}`;
+  const c = $('chart'), W = c.clientWidth || 340, H = 210, hi = Math.max(1, ...R.map(x => Math.max(x.in, out(x)))), stp = [250, 500, 1000, 2000, 5000, 10000, 50000].find(s => hi / s <= 4) || hi, topv = Math.ceil(hi / stp) * stp, Y = v => H - 24 - Math.max(0, v) / topv * (H - 40), L = 44, sw = (W - L) / R.length, bw = Math.min(16, sw / 2 - 3);
+  let s = ''; for (let v = 0; v <= topv; v += stp) s += `<path d="M${L} ${Y(v)}H${W}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end">${v.toLocaleString('es-ES')}</text>`;
+  const bar = (x, v, col) => { const h = Y(0) - Y(v), r = Math.min(4, h); return h > 0 ? `<path fill="${col}" d="M${x} ${Y(0)}v${-(h - r)}q0 ${-r} ${r} ${-r}h${bw - 2 * r}q${r} 0 ${r} ${r}v${h - r}z"/>` : ''; };
+  R.forEach((x, i) => { const cx = L + sw * (i + .5); s += `<g><title>${cap(name(x.k))}: entra ${eur(x.in)}, sale ${eur(out(x))}</title>${bar(cx - bw - 1, x.in, 'var(--s1)')}${bar(cx + 1, out(x), 'var(--s2)')}<text x="${cx}" y="${H - 6}" text-anchor="middle">${cap(name(x.k).slice(0, sw < 30 ? 1 : 3))}</text></g>`; });
+  c.setAttribute('viewBox', `0 0 ${W} ${H}`); c.innerHTML = s;
+}
+const arrows = (t, a) => `<button type="button" ${a}="-1" aria-label="Anterior"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><b>${t}</b><button type="button" ${a}="1" aria-label="Siguiente"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>`;
+function setHint() { const [a, b] = span(K); $('s-dh').textContent = `${cap(name(K))} va del ${shortD(a)} al ${shortD(b)}.`; }
+function vAjustes() { if (document.activeElement !== $('s-d')) $('s-d').value = S.set.d; setHint(); $('gh-off').hidden = !!gh; $('gh-on').hidden = !gh; if (gh) $('gh-n').textContent = gh.repo; }
+function render() {
+  document.querySelectorAll('[data-mon]').forEach(e => e.innerHTML = arrows(cap(name(K, 1)), 'data-m'));
+  ({ mes: vMes, gastos: vGastos, plan: vPlan, anio: vAnio, ajustes: vAjustes })[view]();
+}
+function route() { const v = location.hash.slice(1), all = ['mes', 'gastos', 'plan', 'anio', 'ajustes']; view = all.includes(v) ? v : 'mes'; all.forEach((x, i) => { $('v-' + x).hidden = x !== view; const a = document.querySelector(`nav a[href="#${x}"]`); x === view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); if (x === view) a.parentNode.style.setProperty('--i', i); }); scrollTo(0, 0); render(); }
+
+/* ventanas */
+let onSave; function ask(html, fn, del) { $('dform').innerHTML = html + `<div class="foot"><button type="button" class="btn" data-close>Cancelar</button><button class="btn go" value="ok">Guardar</button>${del ? `<button type="button" class="link warn" data-del>${del[0]}</button>` : ''}</div>`; onSave = fn; $('dform').querySelector('[data-del]')?.addEventListener('click', () => { $('dlg').close(); del[1](); }); $('dlg').showModal(); }
+$('dform').onsubmit = e => { e.preventDefault(); if (onSave() !== false) $('dlg').close(); };
+function editTx(id) {
+  const m = M(), x = m.tx[id], opts = ents(m.cat); if (!m.cat[x.c]) opts.push([x.c, { n: 'Sin categoría' }]);
+  ask(`<h2>Cambiar gasto</h2><div class="grid"><label class="w2 big">Importe<input id="e-a" inputmode="decimal" value="${val(x.a)}"></label><label class="w2">Categoría<select id="e-c">${opts.map(([i, c]) => `<option value="${esc(i)}" ${i === x.c ? 'selected' : ''}>${esc(c.n)}</option>`).join('')}</select></label><label>Dónde o en qué<input id="e-n" value="${esc(x.n)}" autocomplete="off"></label><label>Fecha<input id="e-d" type="date" value="${x.d}"></label></div>`,
+    () => { const a = num($('e-a').value); if (!a) { note('Pon un importe.'); return false; } Object.assign(x, { a, c: $('e-c').value, n: $('e-n').value.trim(), d: $('e-d').value || x.d }); save(); render(); }, ['Borrar gasto', () => change('Gasto borrado', () => delete M().tx[id])]);
+}
+function editLine(g, id) {
+  const m = M(), x = m[g][id], used = g === 'cat' && vals(m.tx).some(t => t.c === id), rep = g !== 'cat';
+  let ms = ''; for (let i = 0; i < 37; i++) { const k = shift(K, i); ms += `<option value="${k}" ${x.u === k ? 'selected' : ''}>${cap(name(k, 1))}</option>`; }
+  ask(`<h2>${esc(x.n || 'Sin nombre')}</h2><div class="grid">${g === 'fix' ? `<label>Previsto<input id="e-a" inputmode="decimal" value="${val(x.a)}"></label><label>Pagado de verdad<input id="e-r" inputmode="decimal" value="${val(x.r)}" placeholder="Igual"></label><label class="w2">Tipo<select id="e-k">${ents(KN).map(([k, n]) => `<option value="${k}" ${x.k === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : `<label class="w2">${g === 'cat' ? 'Límite del mes' : 'Importe'}<input id="e-a" inputmode="decimal" value="${val(x.a)}"></label>`}
+    ${rep ? `<label class="chk w2"><input type="checkbox" id="e-f" ${x.f !== 0 ? 'checked' : ''}><span>Se repite todos los meses</span></label>` : ''}${g === 'fix' ? `<label class="w2">Último mes que se paga<select id="e-u"><option value="">Sin fecha final</option>${ms}</select></label>` : ''}</div>${used ? '<p class="hint">Tiene gastos apuntados, así que no se puede borrar.</p>' : ''}`,
+    () => { x.a = num($('e-a').value); if (rep) { if ($('e-f').checked) delete x.f; else x.f = 0; } if (g === 'fix') { const r = num($('e-r').value); if (r) { x.r = r; x.p = 1; } else delete x.r; x.k = $('e-k').value; const u = $('e-u').value; if (u) x.u = u; else delete x.u; } save(); render(); if (view === 'plan') hero(); },
+    used ? null : ['Borrar', () => change('Borrado', () => delete M()[g][id])]);
+}
+
+/* eventos */
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return; const d = b.dataset, m = M();
+  if (d.m) { K = shift(K, +d.m); render(); } else if (d.y) { K = shift(K, 12 * d.y); render(); }
+  else if ('prep' in d) prepare();
+  else if (d.step) { step = d.step; render(); }
+  else if ('next' in d) { if (step === 'cat') { m.ok = 1; for (const g of ['inc', 'fix', 'cat']) for (const [i, x] of ents(m[g])) if (!x.n.trim() || (g !== 'cat' && !x.a)) delete m[g][i]; step = 'inc'; save(); note(`${cap(name(K))} en marcha`); } else step = step === 'inc' ? 'fix' : 'cat'; render(); scrollTo({ top: view === 'mes' && innerWidth < 900 && !m.ok ? $('mes').offsetTop : 0 }); }
+  else if (d.new) { const g = 'fda'.includes(d.new) ? 'fix' : d.new, id = uid(); m[g][id] = { n: '', a: 0, ...(g === 'fix' ? { k: d.new } : {}) }; save(); render(); document.querySelector(`#v-${view} [data-id="${id}"] [data-f=n]`)?.focus(); }
+  else if ('more' in d) { const r = b.closest('.row').dataset; editLine(r.g, r.id); }
+  else if (d.rem) { m.r = +d.rem; save(); render(); }
+  else if (d.kind) { kind = d.kind; render(); }
+  else if (d.cat) { pickCat = d.cat; b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); }
+  else if ('fil' in d) { filter = d.fil; vGastos(); }
+  else if (d.tx) editTx(d.tx);
+  else if ('delm' in d) change(`${cap(name(K, 1))} borrado`, () => delete S.m[K]);
+  else if ('close' in d) $('dlg').close();
+});
+document.addEventListener('input', e => {
+  const el = e.target, r = el.closest('.row'), m = M();
+  if (r && el.dataset.f) { const x = m[r.dataset.g][r.dataset.id]; if (el.dataset.f === 'n') x.n = el.value; else if (x.p && x.r) x.r = num(el.value); else x.a = num(el.value); }
+  else if (el.id === 'rem') m.r = num(el.value); else if (el.id === 'g-q') { query = el.value; vGastos(); return; } else return;
+  save(); hero(); sums($(view === 'mes' ? 'mes' : 'plan'));
+});
+document.addEventListener('change', e => {
+  const el = e.target, r = el.closest('.row');
+  if (r && 'p' in el.dataset) { const x = M()[r.dataset.g][r.dataset.id]; if (el.checked) x.p = 1; else { delete x.p; } r.classList.toggle('paid', el.checked); r.querySelector('.am').value = val(eff(x)); save(); hero(); sums($(view === 'mes' ? 'mes' : 'plan')); }
+  else if ('xls' in el.dataset && el.files[0]) { const f = el.files[0]; el.value = ''; openXls(f); }
+  else if (el.id === 's-d') { const n = Math.round(num(el.value)); S.set.d = Math.min(28, Math.max(1, n || 1)); K = keyOf(new Date()); el.value = S.set.d; save(); setHint(); }
+});
+document.addEventListener('submit', e => {
+  if (e.target.id !== 'add') return; e.preventDefault(); const m = M(), a = num($('q-a').value), n = $('q-n').value.trim(); if (!a) { note('Pon un importe.'); $('q-a').focus(); return; }
+  if (kind === 'i') return change(`${eur(a)} sumados`, () => { m.inc[uid()] = { n: n || 'Ingreso extra', a, f: 0 }; kind = 'g'; });
+  if (!pickCat) return note('Elige una categoría.');
+  const d = $('q-d').value || iso(new Date()), c = pickCat; change(`${eur(a)} en ${m.cat[c].n}`, () => { m.tx[uid()] = { d, a, c, n, t: Date.now() }; pickCat = ''; });
+});
+
+/* Excel: plantilla de presupuesto con una hoja por mes */
+async function unzip(buf) {
+  const v = new DataView(buf), u = new Uint8Array(buf); let p = buf.byteLength - 22; while (p >= 0 && v.getUint32(p, true) !== 0x06054b50) p--; if (p < 0) throw Error('zip');
+  const F = {}, n = v.getUint16(p + 10, true); let o = v.getUint32(p + 16, true);
+  for (let i = 0; i < n; i++) { const nl = v.getUint16(o + 28, true), nm = new TextDecoder().decode(u.subarray(o + 46, o + 46 + nl)); F[nm] = { c: v.getUint16(o + 10, true), s: v.getUint32(o + 20, true), o: v.getUint32(o + 42, true) }; o += 46 + nl + v.getUint16(o + 30, true) + v.getUint16(o + 32, true); }
+  return async nm => { const f = F[nm]; if (!f) return null; const st = f.o + 30 + v.getUint16(f.o + 26, true) + v.getUint16(f.o + 28, true), raw = u.subarray(st, st + f.s); return new DOMParser().parseFromString(f.c ? await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text() : new TextDecoder().decode(raw), 'text/xml'); };
+}
+const UP = new Set(['hbo', 'bbva', 'race', 'gpt', 'kfc', 'dia', 'ikea']), nice = s => String(s || '').trim().replace(/\s+/g, ' ').split(' ').map(w => UP.has(w.toLowerCase()) ? w.toUpperCase() : w === w.toUpperCase() ? w[0] + w.slice(1).toLowerCase() : w).join(' ');
+const slug = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-') || 'x';
+async function readXls(file) {
+  const get = await unzip(await file.arrayBuffer()), ss = [...(await get('xl/sharedStrings.xml'))?.getElementsByTagName('si') || []].map(x => [...x.getElementsByTagName('t')].map(t => t.textContent).join(''));
+  const wb = await get('xl/workbook.xml'), rel = Object.fromEntries([...(await get('xl/_rels/workbook.xml.rels')).getElementsByTagName('Relationship')].map(r => [r.getAttribute('Id'), r.getAttribute('Target')])), out = [];
+  for (const sh of wb.getElementsByTagName('sheet')) {
+    const nm = sh.getAttribute('name'), mi = MES.findIndex(x => nm.toLowerCase().includes(x)); if (mi < 0) continue;
+    const doc = await get('xl/' + rel[sh.getAttribute('r:id')].replace(/^\/?(xl\/)?/, '')), C = {}; let mx = 0;
+    for (const c of doc.getElementsByTagName('c')) { const w = c.getElementsByTagName('v')[0]?.textContent ?? c.getElementsByTagName('t')[0]?.textContent; if (w == null || w === '') continue; const ref = c.getAttribute('r'); C[ref] = c.getAttribute('t') === 's' ? ss[+w] : w; mx = Math.max(mx, +ref.replace(/\D/g, '')); }
+    if (!/factur/i.test(C.L14) || !/ingres/i.test(C.E24)) continue;
+    const N = r => { const n = parseFloat(C[r]); return Number.isFinite(n) ? r2(n) : 0; }, s = { nm, mi, copy: /^copia/i.test(nm), r: N('H15'), inc: [], fix: [], cat: [], tx: [] };
+    const list = (a, b, n, m, to, k) => { for (let i = a; i <= b; i++) { const t = C[n + i], ok = t && !/^\s*(0|#REF!)?\s*$/.test(t), v = N(m + i), h = k === 'd' && N('AF' + i); if (ok || v) to.push({ n: ok ? nice(t) : 'Sin nombre', a: v, ...(k ? { k } : {}), ...(h ? { h } : {}) }); } };
+    list(25, 43, 'E', 'H', s.inc); list(15, 43, 'M', 'P', s.fix, 'f'); list(15, 26, 'AA', 'AD', s.fix, 'd'); list(31, 43, 'AA', 'AD', s.fix, 'a'); list(15, 43, 'T', 'V', s.cat);
+    let ld = 0; for (let i = 60; i <= mx; i++) { const a = N('P' + i); if (!a) continue; ld = N('E' + i) || ld; s.tx.push({ a, g: C['G' + i] || '', c: nice(C['K' + i]), n: nice(C['Q' + i]), d: ld }); }
+    out.push(s);
+  }
+  if (!out.length) throw Error('hojas');
+  /* el año sale de los gastos de la última hoja y se cuenta hacia atrás */
+  const real = out.filter(s => !s.copy), z = real[real.length - 1] || out[out.length - 1], ds = z.tx.map(x => x.d).filter(Boolean).sort((a, b) => a - b), day = n => new Date(Date.UTC(1899, 11, 30) + Math.floor(n) * 864e5), md = ds.length ? day(ds[ds.length >> 1]) : new Date();
+  let Y = md.getUTCFullYear(); if (z.mi === 0 && md.getUTCMonth() === 11) Y++; const cnt = {}; for (const s of real) for (const n of new Set(s.inc.map(x => slug(x.n)))) cnt[n] = (cnt[n] || 0) + 1;
+  for (const s of out) {
+    s.k = (s.mi > z.mi ? Y - 1 : Y) + '-' + pad(s.mi + 1); const m = s.m = { ok: 1, inc: {}, fix: {}, cat: {}, tx: {} }; if (s.r) m.r = s.r;
+    const put = (o, x) => { let id = slug(x.n), i = 2; const b = id; while (o[id]) id = b + '-' + i++; o[id] = x; return id; };
+    for (const x of s.inc) if (x.a) put(m.inc, cnt[slug(x.n)] > 1 ? x : { ...x, f: 0 }); for (const x of s.fix) put(m.fix, x); for (const x of s.cat) if (!m.cat[slug(x.n)]) put(m.cat, x);
+    const mid = +new Date(+s.k.slice(0, 4), s.mi, 8); let q = 0;
+    for (const x of s.tx) {
+      const kd = /factur/i.test(x.g) ? 'f' : /deuda/i.test(x.g) ? 'd' : /ahorr/i.test(x.g) ? 'a' : '';
+      if (/ingres/i.test(x.g)) { put(m.inc, { n: x.n || x.c || 'Ingreso', a: x.a, f: 0 }); continue; }
+      if (kd) { const c = vals(m.fix).filter(y => y.k === kd && slug(y.n) === slug(x.c)), y = c.filter(y => !y.r).sort((a, b) => Math.abs(a.a - x.a) - Math.abs(b.a - x.a))[0] || c[0]; if (y) { y.r = r2((y.r || 0) + x.a); y.p = 1; } else put(m.fix, { n: x.c || x.n || KN[kd], a: x.a, r: x.a, p: 1, k: kd, f: 0 }); continue; }
+      const id = x.c ? slug(x.c) : 'sin-categoria'; m.cat[id] ||= { n: x.c || 'Sin categoría', a: 0 };
+      let dt = x.d ? day(x.d) : span(s.k)[0], best = [dt.getUTCDate(), dt.getUTCMonth()]; if (!x.d) best = [dt.getDate(), dt.getMonth()];
+      const yy = [-1, 0, 1].map(o => +s.k.slice(0, 4) + o).sort((a, b) => Math.abs(new Date(a, best[1], best[0]) - mid) - Math.abs(new Date(b, best[1], best[0]) - mid))[0];
+      m.tx['x' + s.k.replace('-', '') + '-' + q] = { d: yy + '-' + pad(best[1] + 1) + '-' + pad(best[0]), a: x.a, c: id, n: x.n, t: q++ };
+    }
+    for (const x of vals(m.fix)) { if (x.h && !x.r) { x.r = x.h; x.p = 1; } delete x.h; } /* deudas pagadas que se escribieron a mano */
+    for (const [i, x] of ents(m.fix)) if (!x.a && !x.r) delete m.fix[i]; else if (!x.a) x.a = x.r;
+  }
+  return out;
+}
+async function openXls(file) {
+  note('Leyendo el Excel…'); let L; try { L = await readXls(file); } catch (e) { return note(e.message === 'hojas' ? 'No encuentro hojas con tu plantilla de meses.' : 'No he podido leer ese archivo. Tiene que ser .xlsx.'); } $('toast').hidden = true;
+  ask(`<h2>Meses del Excel</h2><p>Marca los que quieras traer. Las copias van sin marcar.</p>${L.map((s, i) => `<label class="chk"><input type="checkbox" data-i="${i}" data-k="${s.k}" ${s.copy ? '' : 'checked'}><span>${esc(nice(s.nm))} ${s.k.slice(0, 4)}<small>${Object.keys(s.m.tx).length} gastos, ${eur(totals(s.m).in)} de ingresos${S.m[s.k] ? '. Sustituye al que ya tienes' : ''}</small></span></label>`).join('')}`,
+    () => { const on = [...$('dform').querySelectorAll('[data-i]:checked')]; if (!on.length) { note('Marca algún mes.'); return false; } change(`${on.length} ${on.length === 1 ? 'mes cargado' : 'meses cargados'}`, () => { for (const c of on) S.m[c.dataset.k] = L[c.dataset.i].m; }); location.hash = '#mes'; });
+  $('dform').querySelector('.go').textContent = 'Cargar'; $('dform').onchange = e => { const c = e.target; if (c.dataset?.i && c.checked) $('dform').querySelectorAll(`[data-k="${c.dataset.k}"]`).forEach(o => { if (o !== c) o.checked = false; }); };
+}
+
+/* copia de seguridad */
+const valid = o => o && o.v === 1 && o.set && Number.isFinite(o.set.d) && o.m && typeof o.m === 'object' && ents(o.m).every(([k, m]) => /^\d{4}-\d\d$/.test(k) && m && ['inc', 'fix', 'cat', 'tx'].every(g => !m[g] || typeof m[g] === 'object'));
+function norm(o) { for (const m of vals(o.m)) for (const g of ['inc', 'fix', 'cat', 'tx']) m[g] ||= {}; return o; }
+$('bk').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' })); a.download = `cuentas-${iso(new Date())}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); };
+$('rs').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; let o; try { o = JSON.parse(await f.text()); } catch {} if (!valid(o)) return note('Ese archivo no es una copia de esta app.'); change('Copia recuperada', () => { S = norm(o); }); };
+$('wipe').onclick = () => { ask(`<h2>¿Borrar todo?</h2><p>Se borran todos los meses${gh ? ' también en tus otros dispositivos sincronizados' : ' de este dispositivo'}.</p>`, () => change('Todo borrado', () => { S = fresh(); K = keyOf(new Date()); })); $('dform').querySelector('.go').textContent = 'Borrar'; };
+
+/* sincronización con un repositorio privado: mezcla lo de cada dispositivo */
+const FILE = 'cuentas-casa.json', plainO = o => o && typeof o === 'object', canon = o => JSON.stringify(o, (k, v) => plainO(v) ? Object.fromEntries(Object.keys(v).sort().map(x => [x, v[x]])) : v);
+function merge3(b, l, r) { const cl = canon(l), cr = canon(r), cb = canon(b); if (cl === cr || cr === cb) return l; if (cl === cb) return r; if (plainO(l) && plainO(r)) { const o = {}; for (const k of new Set([...Object.keys(r), ...Object.keys(l)])) { const v = merge3(b?.[k], l[k], r[k]); if (v !== undefined) o[k] = v; } return o; } return l === undefined ? r : l; }
+const b64 = t => { let s = ''; for (const c of new TextEncoder().encode(t)) s += String.fromCharCode(c); return btoa(s); }, unb64 = t => new TextDecoder().decode(Uint8Array.from(atob(t.replace(/\s/g, '')), c => c.charCodeAt(0)));
+const api = async (path, o = {}, c = gh) => { const r = await fetch(`https://api.github.com/repos/${c.repo}${path}`, { method: o.method || 'GET', cache: 'no-store', headers: { Authorization: 'Bearer ' + c.token, Accept: o.raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json' }, body: o.body && JSON.stringify(o.body) }); if (!r.ok) throw Object.assign(Error('gh'), { st: r.status }); return o.raw ? r.text() : r.json(); };
+let busy = false, again = false, gT; const say = (t, bad) => { $('gh-st').textContent = t; $('gh-st').className = 'hint' + (bad ? ' warn' : ''); }, later = (ms = 3000) => { if (gh) { clearTimeout(gT); gT = setTimeout(sync, ms); } };
+async function sync() {
+  if (!gh) return; if (busy) { again = true; return; } if ($('dlg').open) return later(5000); if (!navigator.onLine) return say('Sin conexión. Se sincronizará al volver.'); busy = true; say('Sincronizando…');
+  try {
+    let L, m; for (let i = 0; ; i++) {
+      L = clone(S); let f = null; try { f = await api('/contents/' + FILE); } catch (e) { if (e.st !== 404) throw e; }
+      const rem = f && JSON.parse(f.content ? unb64(f.content) : await api('/git/blobs/' + f.sha, { raw: 1 })); if (rem && !valid(rem)) throw Error('formato');
+      m = rem ? norm(merge3(read(BK, null) || fresh(), L, rem)) : L; if (rem && canon(rem) === canon(m)) break;
+      try { await api('/contents/' + FILE, { method: 'PUT', body: { message: 'Cuentas', content: b64(JSON.stringify(m)), ...(f ? { sha: f.sha } : {}) } }); break; } catch (e) { if (i < 3 && (e.st === 409 || e.st === 422)) continue; throw e; }
+    }
+    const fin = canon(S) === canon(L) ? m : norm(merge3(L, S, m)), dif = canon(fin) !== canon(S); localStorage.setItem(BK, JSON.stringify(m)); S = fin; save(true); if (dif && !document.activeElement?.matches('input,select') && !$('dlg').open) render(); if (canon(fin) !== canon(m)) again = true;
+    const n = new Date(); say(`Sincronizado a las ${pad(n.getHours())}:${pad(n.getMinutes())}`);
+  } catch (e) { say(e.st === 401 ? 'La clave ya no vale. Desconecta y pon una nueva.' : e.st === 403 ? 'GitHub no deja escribir con esa clave. Revisa sus permisos.' : e.st === 404 ? 'No encuentro el repositorio, o la clave no tiene acceso.' : e.message === 'formato' ? 'El archivo del repositorio no es de esta app.' : 'No he podido sincronizar. Lo intentaré de nuevo.', true); if (!e.st || e.st >= 500) later(6e4); }
+  busy = false; if (again) { again = false; later(1500); }
+}
+$('gh-go').onclick = async () => {
+  const repo = $('gh-r').value.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/(\.git)?\/*$/, ''), token = $('gh-k').value.trim(); if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^[\w-]{20,}$/.test(token)) return say('Revisa el repositorio (usuario/nombre) y la clave.', true);
+  say('Comprobando…'); try { if ((await api('', {}, { repo, token })).private !== true) return say('Ese repositorio es público y se verían tus cuentas. Hazlo privado y vuelve a probar.', true); } catch (e) { return say(e.st === 401 ? 'La clave no es correcta.' : e.st === 404 ? 'No encuentro ese repositorio con esa clave.' : 'No he podido conectar con GitHub.', true); }
+  gh = { repo, token }; localStorage.setItem(GK, JSON.stringify(gh)); localStorage.removeItem(BK); $('gh-k').value = ''; vAjustes(); sync();
+};
+$('gh-now').onclick = sync; $('gh-out').onclick = () => { gh = null; localStorage.removeItem(GK); localStorage.removeItem(BK); vAjustes(); say('Desconectado. Tus cuentas siguen en este dispositivo.'); };
+
+/* instalar y arrancar */
+let inst; addEventListener('beforeinstallprompt', e => { e.preventDefault(); inst = e; $('inst').hidden = $('inst-b').hidden = false; $('inst-t').textContent = 'Ábrela como una app más, también sin conexión.'; });
+$('inst-b').onclick = async () => { inst.prompt(); await inst.userChoice; $('inst').hidden = true; };
+if (/iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone) { $('inst').hidden = false; $('inst-t').textContent = 'En Safari, pulsa Compartir y luego «Añadir a pantalla de inicio».'; }
+addEventListener('hashchange', route); let rw = innerWidth; addEventListener('resize', () => { if (innerWidth === rw) return; rw = innerWidth; if (view === 'mes') hero(); if (view === 'anio') vAnio(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) later(300); }); addEventListener('online', () => later(300));
+addEventListener('storage', e => { if (e.key === KEY && e.newValue) { S = JSON.parse(e.newValue); if (!document.activeElement?.matches('input,select')) render(); } });
+navigator.storage?.persist?.(); route(); later(300);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
