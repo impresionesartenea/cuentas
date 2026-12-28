@@ -1,4 +1,4 @@
-const VER = "cuentas-5";
+const VER = "cuentas-6";
 'use strict';
 /* Datos: S.m['2027-01'] = { ok, r: lo que sobró, inc:{id:{n,a,f}}, fix:{id:{n,a,k,p,r,f,u}}, cat:{id:{n,a}}, tx:{id:{d,a,c,n,t}} }
    fix.k: f factura, d deuda, a ahorro · p pagado · r importe real · f:0 no se repite · u último mes */
@@ -83,7 +83,7 @@ function newBill() {
 function row(g, id, x) { const l = esc(x.n || 'nueva línea'); return `<div class="row ${g === 'fix' ? 'ck' : ''} ${x.p ? 'paid' : ''}" data-g="${g}" data-id="${esc(id)}">${g === 'fix' ? `<input type="checkbox" data-p ${x.p ? 'checked' : ''} aria-label="Pagado: ${l}">` : ''}<input data-f="n" value="${esc(x.n)}" placeholder="Nombre" aria-label="Nombre" autocomplete="off"><input class="am" data-f="a" value="${val(g === 'fix' ? eff(x) : x.a)}" placeholder="0,00" inputmode="decimal" aria-label="Importe de ${l}" autocomplete="off"><button type="button" class="ic" data-more aria-label="Opciones de ${l}">⋯</button></div>`; }
 function editor() {
   const m = M(), seg = [['inc', 'Ingresos'], ['fix', 'Fijos'], ['cat', 'Límites']].map(([k, n]) => `<button type="button" data-step="${k}" aria-pressed="${step === k}">${n}</button>`).join('');
-  let h = `<div class="seg">${seg}</div>`;
+  let h = `<div class="seg">${seg}</div><div class="rep" aria-live="polite"></div>`;
   if (step === 'inc') {
     const pk = prevKey(K), pl = pk ? totals(S.m[pk]).left : 0;
     h += `<div class="gh"><h3>Entra todos los meses</h3><b data-t="always"></b></div>${ents(m.inc).filter(([, x]) => x.f !== 0).map(([i, x]) => row('inc', i, x)).join('')}<button type="button" class="link" data-new="inc">Añadir ingreso fijo</button><p class="hint" style="margin-top:0">Se copian solos al preparar cada mes.</p>
@@ -93,10 +93,18 @@ function editor() {
     h += '<p class="hint" style="margin-top:16px">No se quitan de lo que tienes hasta que marcas la casilla.</p>';
     h += `<div class="gh"><h3>${KN.f}</h3><b data-t="f"></b></div>${bills(m)}<button type="button" class="link" data-bill>Añadir factura</button>${vals(m.fix).filter(x => x.k === 'f').length < 6 ? '<button type="button" class="btn" data-fill>Poner la lista de facturas habituales</button>' : ''}`;
     for (const k of 'da') h += `<div class="gh"><h3>${KN[k]}</h3><b data-t="${k}"></b></div>${ents(m.fix).filter(([, x]) => x.k === k).map(([i, x]) => row('fix', i, x)).join('')}<button type="button" class="link" data-new="${k}">Añadir ${{ d: 'deuda', a: 'ahorro' }[k]}</button>`;
-  } else h += `<div class="gh"><h3>Cuánto quieres gastar como mucho</h3><b data-t="cat"></b></div>${ents(m.cat).map(([i, x]) => row('cat', i, x)).join('')}<button type="button" class="link" data-new="cat">Añadir categoría</button><p class="hint" data-t="end"></p>`;
+  } else h += `<div class="gh"><h3>Cuánto quieres gastar como mucho</h3><b data-t="cat"></b></div>${ents(m.cat).map(([i, x]) => row('cat', i, x)).join('')}<button type="button" class="link" data-new="cat">Añadir categoría</button><p class="hint">Lo que te queda ya cuenta todos los fijos, estén pagados o no.</p>`;
   return h;
 }
-function sums(host) { const m = M(), t = totals(m), o = { always: eur(sumBy(vals(m.inc).filter(x => x.f !== 0), x => x.a)), extra: eur(sumBy(vals(m.inc).filter(x => x.f === 0), x => x.a)), ...Object.fromEntries([...'fda'].map(k => [k, eur(sumBy(vals(m.fix).filter(x => x.k === k), eff))])), cat: eur(sumBy(vals(m.cat), x => x.a)), end: `Si gastas todo eso y pagas todos los fijos, te quedarían ${eur(t.end)}.` }; for (const [g] of GR) { const L = vals(m.fix).filter(x => x.k === 'f' && grp(x) === g), p = L.filter(x => x.p).length; o['g:' + g] = eur(sumBy(L, eff)); o['n:' + g] = L.map(x => x.n || 'Sin nombre').join(', ') || 'Sin facturas'; o['q:' + g] = !p ? '' : p === L.length ? 'Todo pagado' : `${p} de ${L.length} pagadas`; } host.querySelectorAll('[data-t]').forEach(e => e.textContent = o[e.dataset.t]); }
+/* reparto: lo que entra menos todos los fijos (pagados o no) y los límites; si un límite se pasa, cuenta lo gastado */
+const repName = t => t.end < 0 ? 'Has repartido más de lo que entra' : 'Te queda después de repartir';
+const repBar = t => `<span>${repName(t)}</span><b class="${t.end < 0 ? 'warn' : ''}">${eur(t.end)}</b>`;
+function split(m, t) {
+  const k = x => sumBy(vals(m.fix).filter(y => y.k === x), eff), over = r2(t.in - t.all - t.lim - t.end);
+  const L = [['Facturas', k('f')], ['Deudas', k('d')], ['Ahorro', k('a')], ['Límites del día a día', t.lim], ['Gastado por encima de los límites', over]].filter(x => x[1]);
+  return `<div class="split"><small>${repName(t)}</small><b class="${t.end < 0 ? 'warn' : ''}">${eur(t.end)}</b><dl><div><dt>Entra</dt><dd>${eur(t.in)}</dd></div>${L.map(([n, a]) => `<div><dt>${n}</dt><dd>−${eur(a)}</dd></div>`).join('')}</dl></div>`;
+}
+function sums(host) { const m = M(), t = totals(m), rb = host.querySelector('.rep'); if (rb) rb.innerHTML = repBar(t); const o = { always: eur(sumBy(vals(m.inc).filter(x => x.f !== 0), x => x.a)), extra: eur(sumBy(vals(m.inc).filter(x => x.f === 0), x => x.a)), ...Object.fromEntries([...'fda'].map(k => [k, eur(sumBy(vals(m.fix).filter(x => x.k === k), eff))])), cat: eur(sumBy(vals(m.cat), x => x.a)) }; for (const [g] of GR) { const L = vals(m.fix).filter(x => x.k === 'f' && grp(x) === g), p = L.filter(x => x.p).length; o['g:' + g] = eur(sumBy(L, eff)); o['n:' + g] = L.map(x => x.n || 'Sin nombre').join(', ') || 'Sin facturas'; o['q:' + g] = !p ? '' : p === L.length ? 'Todo pagado' : `${p} de ${L.length} pagadas`; } host.querySelectorAll('[data-t]').forEach(e => e.textContent = o[e.dataset.t]); }
 function prepare() {
   const pk = prevKey(K), p = S.m[pk], keep = o => Object.fromEntries(ents(o).filter(([, x]) => x.f !== 0 && (!x.u || x.u >= K)).map(([i, x]) => { const y = { ...x }; delete y.p; delete y.r; delete y.pd; return [i, y]; }));
   S.m[K] = p ? { inc: keep(p.inc), fix: keep(p.fix), cat: clone(p.cat), tx: {} } : { inc: { sueldo: { n: 'Sueldo 1', a: 0 }, 'sueldo-2': { n: 'Sueldo 2', a: 0 } }, fix: starter(), cat: { comida: { n: 'Comida', a: 0 }, transporte: { n: 'Transporte', a: 0 }, varios: { n: 'Gastos varios', a: 0 } }, tx: {} };
@@ -109,6 +117,7 @@ function vMes() {
   if (!m.ok) { el.innerHTML = `<h2>Prepara ${name(K)}</h2>${editor()}<div class="do"><button type="button" class="btn go" data-next>${{ inc: 'Siguiente: gastos fijos', fix: 'Siguiente: límites', cat: `Empezar ${name(K)}` }[step]}</button></div>`; sums(el); return; }
   const t = totals(m), [, b] = span(K), days = Math.max(1, Math.ceil((b - new Date()) / 864e5) + 1);
   el.innerHTML = `<a class="btn go" href="#gastos">Apuntar un gasto</a>
+    ${split(m, t)}
     <div class="sum"><div><small>Fijos por pagar</small><b>${eur(t.due)}</b></div><div><small>Cuando los pagues, quedan</small><b class="${t.left < t.due ? 'warn' : ''}">${eur(t.left - t.due)}</b></div>${K === now ? `<div class="all"><small>Podéis gastar al día hasta el ${shortD(b)}, dejando apartados los fijos</small><b>${eur(Math.max(0, t.left - t.due) / days)}</b></div>` : ''}</div>
     ${payments(m)}
     <h3>Cuánto queda hasta el límite</h3>${limits(m, t)}`;
