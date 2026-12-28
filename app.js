@@ -1,4 +1,4 @@
-const VER = "cuentas-12";
+const VER = "cuentas-13";
 'use strict';
 /* Datos: S.m['2027-01'] = { ok, r: lo que sobró, inc:{id:{n,a,f}}, fix:{id:{n,a,k,p,r,f,u}}, cat:{id:{n,a}}, tx:{id:{d,a,c,n,t}} }
    fix.k: f factura, d deuda, a ahorro · p pagado · r importe real · f:0 no se repite · u último mes */
@@ -161,7 +161,7 @@ function vMes() {
   el.innerHTML = `<a class="btn go" href="#gastos">Apuntar un gasto</a>
     ${split(m, t)}
     <div class="sum"><div><small>Fijos por pagar</small><b>${eur(t.due)}</b></div><div><small>Cuando los pagues, quedan</small><b class="${t.left < t.due ? 'warn' : ''}">${eur(t.left - t.due)}</b></div>${K === now ? `<div class="all"><small>Podéis gastar al día hasta el ${shortD(b)}, dejando apartados los fijos</small><b>${eur(Math.max(0, t.left - t.due) / days)}</b></div>` : ''}</div>
-    ${payments(m)}
+    ${calCard()}${payments(m)}
     <h3>Cuánto queda hasta el límite</h3>${limits(m, t)}`;
 }
 /* pagos del mes: se pulsa Pagar y se quedan marcados con la fecha */
@@ -219,7 +219,7 @@ function vGeneral() {
   const F = fix.filter(x => x.k === 'f'), D = fix.filter(x => x.k === 'd'), A = fix.filter(x => x.k === 'a'), tx = ents(m.tx).sort(([, a], [, b]) => b.d.localeCompare(a.d) || b.t - a.t);
   const none = s => `<p class="hint">${s}</p>`;
   el.innerHTML = `${m.ok ? '' : start}<div class="sum four"><div><small>Tienes ahora</small><b class="${t.left < 0 ? 'warn' : ''}">${eur(t.left)}</b></div><div><small>Pagado</small><b>${eur(t.fix)}</b></div><div><small>Por pagar</small><b>${eur(t.due)}</b></div><div><small>Gastado día a día</small><b>${eur(t.sp)}</b></div></div>
-    <div class="cols"><div>${split(m, t)}
+    ${calCard()}<div class="cols"><div>${split(m, t)}
       ${posSum(m) ? posBox(m, t) + '<button type="button" class="link ed" data-go="posibles">Cambiar posibles ingresos</button>' : ''}
       ${byBank(m)}
       ${head('Ingresos', eur(t.in), 'inc')}${`<ul>${li('Remanente', 'Del mes anterior', m.r || 0)}${inc.map(x => li(x.n || 'Sin nombre', x.f === 0 ? 'Solo este mes' : '', x.a)).join('')}</ul>`}
@@ -296,7 +296,7 @@ document.addEventListener('click', e => {
   else if (d.go) { if (d.go === 'gastos' || d.go === 'posibles') location.hash = '#' + d.go; else { step = d.go; location.hash = '#plan'; } }
   else if (d.posdel) change('Posible ingreso quitado', () => delete M().pos[d.posdel]);
   else if (d.got) { const y = m.pos[d.got]; if (!y.a) return note('Pon primero el importe.'); change(eur(y.a) + ' sumados a tus ingresos', () => { m.inc[d.got] = { n: y.n.trim() || 'Ingreso extra', a: y.a, f: 0 }; delete m.pos[d.got]; }); }
-  else if ('days' in d) setDays(); else if ('banks' in d) editBanks(); else if ('asg' in d) assign();
+  else if ('cal' in d) calOpen(calNew()); else if ('days' in d) setDays(); else if ('banks' in d) editBanks(); else if ('asg' in d) assign();
   else if (d.lim) editLine('cat', d.lim);
   else if (d.paid) { const x = m.fix[d.paid], on = !x.p, n = x.n || 'Pago'; change(on ? n + ': pagado' : n + ': vuelve a estar por pagar', () => setPaid(m.fix[d.paid], on)); } else if ('more' in d) { const r = b.closest('.row').dataset; editLine(r.g, r.id); }
   else if (d.rem) { m.r = +d.rem; save(); render(); }
@@ -398,14 +398,27 @@ $('av-go').onclick = async () => {
   localStorage.setItem(AV, '1'); await putPlan(); reg.showNotification('Avisos activados', { body: 'Así te avisaré antes de cada cobro.', icon: 'icono-192.png', tag: 'prueba' }); avState();
 };
 /* calendario: un evento que se repite por cada cobro, a las 9:00, con su alarma */
-function ics() {
-  const now = keyOf(new Date()), T = iso(day0()), seen = new Set(), E = [], p = s => s.replace(/-/g, ''), q = s => String(s).replace(/[\\;,]/g, '\\$&').replace(/\s+/g, ' '), st = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
-  for (const c of dues()) { if (c.d < T || seen.has(c.i)) continue; seen.add(c.i); const x = c.x, dd = x.dd, days = dd > 28 ? Array.from({ length: dd - 27 }, (_, i) => 28 + i).join(',') + ';BYSETPOS=-1' : dd, un = x.u ? ';UNTIL=' + p(iso(span(x.u)[1])) + 'T235959' : '';
-    E.push('BEGIN:VEVENT', `UID:${bare(c.i)}@cuentas`, 'DTSTAMP:' + st, `DTSTART:${p(c.d)}T090000`, `DTEND:${p(c.d)}T091500`, ...(x.f === 0 ? [] : [`RRULE:FREQ=MONTHLY;BYMONTHDAY=${days}${un}`]), `SUMMARY:${q(`Cobro: ${c.n}${c.a ? ', ' + eur(c.a) : ''}`)}`, ...(c.b ? ['DESCRIPTION:' + q('Se cobra en ' + c.b)] : []), 'TRANSP:TRANSPARENT', 'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + q('Cobro: ' + c.n), lead() ? `TRIGGER:-P${lead()}D` : 'TRIGGER:PT0S', 'END:VALARM', 'END:VEVENT'); }
+const CAL = 'cuentas-cal', iOS = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const calSig = c => [c.n, c.a, c.x.dd, c.b, c.x.f === 0 ? c.d : '', c.x.u || '', lead()].join('|');
+function calAll() { const T = iso(day0()), seen = new Set(); return dues().filter(c => c.d >= T && !seen.has(c.i) && seen.add(c.i)); }
+function calNew() { const old = read(CAL, {}); return calAll().filter(c => old[c.i] !== calSig(c)); }
+function calCard() { const n = calNew().length; return n ? `<div class="cal"><b>${n === 1 ? 'Hay 1 cobro nuevo o cambiado' : `Hay ${n} cobros nuevos o cambiados`}</b><small>Pásalo${n === 1 ? '' : 's'} a tu calendario para que te avise.</small><button type="button" class="btn go" data-cal>Añadir al calendario</button></div>` : ''; }
+const calFile = L => new File([ics(L)], 'cobros.ics', { type: 'text/calendar' });
+function calSent(L) { const o = read(CAL, {}); L.forEach(c => o[c.i] = calSig(c)); try { localStorage.setItem(CAL, JSON.stringify(o)); } catch {} render(); }
+function calOpen(L) {
+  if (!L.length) return note('Pon antes el día de cobro de algún pago.');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(calFile(L)); a.download = 'cobros.ics'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4);
+  calSent(L); note(iOS ? 'Pulsa «Añadir todos» para guardarlos en tu calendario.' : 'Archivo descargado. Ábrelo o impórtalo en tu calendario.');
+}
+async function calShare() { const L = calAll(); if (!L.length) return note('Pon antes el día de cobro de algún pago.'); try { await navigator.share({ files: [calFile(L)] }); calSent(L); } catch (e) { if (e.name !== 'AbortError') note('No se ha podido compartir el archivo.'); } }
+function ics(L) {
+  const E = [], p = s => s.replace(/-/g, ''), q = s => String(s).replace(/[\\;,]/g, '\\$&').replace(/\s+/g, ' '), st = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
+  for (const c of L) { const x = c.x, dd = x.dd, days = dd > 28 ? Array.from({ length: dd - 27 }, (_, i) => 28 + i).join(',') + ';BYSETPOS=-1' : dd, un = x.u ? ';UNTIL=' + p(iso(span(x.u)[1])) + 'T235959' : '';
+    E.push('BEGIN:VEVENT', `UID:${bare(c.i)}@cuentas`, 'DTSTAMP:' + st, 'SEQUENCE:' + Math.floor(Date.now() / 6e4), `DTSTART:${p(c.d)}T090000`, `DTEND:${p(c.d)}T091500`, ...(x.f === 0 ? [] : [`RRULE:FREQ=MONTHLY;BYMONTHDAY=${days}${un}`]), `SUMMARY:${q(`Cobro: ${c.n}${c.a ? ', ' + eur(c.a) : ''}`)}`, ...(c.b ? ['DESCRIPTION:' + q('Se cobra en ' + c.b)] : []), 'TRANSP:TRANSPARENT', 'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + q('Cobro: ' + c.n), lead() ? `TRIGGER:-P${lead()}D` : 'TRIGGER:PT0S', 'END:VALARM', 'END:VEVENT'); }
   const fold = l => { const o = []; let r = '', n = 0; for (const ch of l) { const w = new TextEncoder().encode(ch).length; if (n + w > 73) { o.push(r); r = ' '; n = 1; } r += ch; n += w; } return [...o, r].join('\r\n'); };
   return E.length ? ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Cuentas//ES', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:Cobros', ...E, 'END:VCALENDAR', ''].map(fold).join('\r\n') : '';
 }
-$('av-ics').onclick = () => { const s = ics(); if (!s) return note('Pon antes el día de cobro de algún pago.'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([s], { type: 'text/calendar' })); a.download = 'cobros.ics'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); };
+$('av-ics').onclick = () => calOpen(calAll()); $('av-sh').onclick = calShare; try { $('av-sh').hidden = !(iOS && navigator.canShare?.({ files: [new File([''], 'a.ics', { type: 'text/calendar' })] })); } catch {}
 
 /* copia de seguridad */
 const valid = o => o && o.v === 1 && o.set && Number.isFinite(o.set.d) && o.m && typeof o.m === 'object' && ents(o.m).every(([k, m]) => /^\d{4}-\d\d$/.test(k) && m && ['inc', 'fix', 'cat', 'tx', 'pos'].every(g => !m[g] || typeof m[g] === 'object'));
