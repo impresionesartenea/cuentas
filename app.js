@@ -1,4 +1,4 @@
-const VER = "cuentas-7";
+const VER = "cuentas-8";
 'use strict';
 /* Datos: S.m['2027-01'] = { ok, r: lo que sobró, inc:{id:{n,a,f}}, fix:{id:{n,a,k,p,r,f,u}}, cat:{id:{n,a}}, tx:{id:{d,a,c,n,t}} }
    fix.k: f factura, d deuda, a ahorro · p pagado · r importe real · f:0 no se repite · u último mes */
@@ -76,9 +76,33 @@ function bills(m) {
   return GR.map(([g, n]) => { const L = ents(m.fix).filter(([, x]) => x.k === 'f' && grp(x) === g); if (!L.length && !SG[g]) return '';
     return `<details class="gr" data-gr="${g}" ${opened.has(g) ? 'open' : ''}><summary><span>${n}<small data-t="n:${g}"></small><small class="ok" data-t="q:${g}"></small></span><b data-t="g:${g}"></b></summary>${L.map(([i, x]) => row('fix', i, x)).join('')}<button type="button" class="link" data-new="f" data-in="${g}">Añadir aquí</button></details>`; }).join('');
 }
+/* bancos: S.set.b = { id: nombre }; cada fijo o límite lleva el suyo en x.b */
+const banks = () => S.set.b || { b1: 'Banco 1', b2: 'Banco 2', b3: 'Banco 3', b4: 'Banco 4', b5: 'Banco 5' }, bankOf = x => x.b && banks()[x.b] ? x.b : '';
+const bankOpts = v => `<option value="">Sin banco</option>${ents(banks()).map(([i, n]) => `<option value="${esc(i)}" ${v === i ? 'selected' : ''}>${esc(n)}</option>`).join('')}`;
+/* vale para este mes y los siguientes que ya estén preparados */
+function setBank(g, id, v) { const o = M()[g][id]; for (const [k, m] of ents(S.m)) if (k >= K) for (const x of k === K || m[g][id] ? [m[g][id]] : vals(m[g]).filter(y => y.k === o.k && bare(y.n) === bare(o.n))) if (v) x.b = v; else delete x.b; }
+function bankMap() { const o = {}; for (const k of Object.keys(S.m).sort()) for (const g of ['fix', 'cat']) for (const x of vals(S.m[k][g])) if (x.b) o[g + bare(x.n)] = x.b; return o; }
+function editBanks() {
+  ask(`<h2>Tus bancos</h2><div class="grid">${ents(banks()).map(([i, n], j) => `<label class="w2">Cuenta ${j + 1}<input data-b="${esc(i)}" value="${esc(n)}" autocomplete="off" maxlength="40"></label>`).join('')}<label class="w2">Añadir otra<input data-b="${uid()}" autocomplete="off" maxlength="40"></label></div><p class="hint">Pon solo el nombre del banco, sin el número de cuenta. Si dejas uno vacío, se quita y sus pagos quedan sin banco.</p>`,
+    () => { const o = {}; $('dform').querySelectorAll('[data-b]').forEach(e => { if (e.value.trim()) o[e.dataset.b] = e.value.trim(); }); change('Bancos guardados', () => { S.set.b = o; }); });
+}
+function assign() {
+  const m = M(), L = [...ents(m.fix).map(e => ['fix', ...e]), ...ents(m.cat).map(e => ['cat', ...e])].filter(([, , x]) => x.n || x.a), am = (g, x) => g === 'fix' ? eff(x) : x.a;
+  const ln = ([g, i, x]) => `<label class="asg"><span>${esc(x.n || 'Sin nombre')}<small>${am(g, x) ? eur(am(g, x)) : 'Sin importe'}${g === 'cat' ? ', límite del día a día' : ''}</small></span><select data-g="${g}" data-i="${esc(i)}">${bankOpts(bankOf(x))}</select></label>`;
+  const A = L.filter(([g, , x]) => am(g, x)), B = L.filter(([g, , x]) => !am(g, x));
+  ask(`<h2>¿Desde qué banco se paga?</h2>${A.map(ln).join('') || '<p>Todavía no hay pagos con importe.</p>'}${B.length ? `<details ${A.length ? '' : 'open'}><summary>Sin importe todavía (${B.length})</summary>${B.map(ln).join('')}</details>` : ''}`,
+    () => { const C = [...$('dform').querySelectorAll('select')].filter(e => e.value !== bankOf(m[e.dataset.g][e.dataset.i])); if (C.length) change('Bancos asignados', () => C.forEach(e => setBank(e.dataset.g, e.dataset.i, e.value))); });
+}
+/* cuánto enviar a cada cuenta: sus fijos, pagados o no, y los límites que se gastan desde ella */
+function byBank(m) {
+  const L = [...vals(m.fix).filter(x => eff(x)).map(x => ({ n: x.n, a: eff(x), b: bankOf(x), p: x.p, s: x.p ? 'Pagado' + payDay(x) : 'Por pagar' })), ...vals(m.cat).filter(x => x.a).map(x => ({ n: x.n, a: x.a, b: bankOf(x), s: 'Límite del día a día' }))];
+  const box = (id, n) => { const I = L.filter(x => x.b === id), paid = sumBy(I.filter(x => x.p), x => x.a); if (!id && !I.length) return '';
+    return `<details class="gr" data-gr="bk-${esc(id)}" ${opened.has('bk-' + id) ? 'open' : ''}><summary><span>${esc(n)}<small class="${id ? '' : 'warn'}">${I.length ? `${I.length} ${I.length === 1 ? 'pago' : 'pagos'}${paid ? `, ${eur(paid)} ya pagados` : ''}` : 'Nada asignado'}</small></span><b>${eur(sumBy(I, x => x.a))}</b></summary>${I.length ? `<ul>${I.map(x => `<li class="ln ${x.p ? 'on' : ''}"><span>${esc(x.n || 'Sin nombre')}<small>${x.s}</small></span><b>${eur(x.a)}</b></li>`).join('')}</ul>` : '<p class="hint" style="margin:0 4px 14px">Pulsa «Asignar pagos a los bancos».</p>'}</details>`; };
+  return `<div class="gh"><h3>Enviar a cada banco</h3><b>${eur(sumBy(L.filter(x => x.b), x => x.a))}</b></div><button type="button" class="link ed" data-banks>Cambiar nombres</button>${ents(banks()).map(([i, n]) => box(i, n)).join('')}${box('', 'Sin banco')}<button type="button" class="btn" data-asg>Asignar pagos a los bancos</button>`;
+}
 function newBill() {
-  ask(`<h2>Nueva factura</h2><div class="grid"><label class="w2">Nombre<input id="e-n" autocomplete="off"></label><label>Importe<input id="e-a" inputmode="decimal" placeholder="0,00"></label><label>Grupo<select id="e-g"><option value="">Automático</option>${GR.map(([g, n]) => `<option value="${g}">${n}</option>`).join('')}</select></label></div>`,
-    () => { const n = $('e-n').value.trim(); if (!n) { note('Pon un nombre.'); return false; } const x = { n, a: num($('e-a').value), k: 'f' }; if ($('e-g').value) x.g = $('e-g').value; M().fix[uid()] = x; opened.add(grp(x)); save(); render(); hero(); });
+  ask(`<h2>Nueva factura</h2><div class="grid"><label class="w2">Nombre<input id="e-n" autocomplete="off"></label><label>Importe<input id="e-a" inputmode="decimal" placeholder="0,00"></label><label>Grupo<select id="e-g"><option value="">Automático</option>${GR.map(([g, n]) => `<option value="${g}">${n}</option>`).join('')}</select></label><label class="w2">Banco<select id="e-b">${bankOpts('')}</select></label></div>`,
+    () => { const n = $('e-n').value.trim(); if (!n) { note('Pon un nombre.'); return false; } const x = { n, a: num($('e-a').value), k: 'f' }; if ($('e-g').value) x.g = $('e-g').value; if ($('e-b').value) x.b = $('e-b').value; M().fix[uid()] = x; opened.add(grp(x)); save(); render(); hero(); });
 }
 function row(g, id, x) { const l = esc(x.n || 'nueva línea'); return `<div class="row ${g === 'fix' ? 'ck' : ''} ${x.p ? 'paid' : ''}" data-g="${g}" data-id="${esc(id)}">${g === 'fix' ? `<input type="checkbox" data-p ${x.p ? 'checked' : ''} aria-label="Pagado: ${l}">` : ''}<input data-f="n" value="${esc(x.n)}" placeholder="Nombre" aria-label="Nombre" autocomplete="off"><input class="am" data-f="a" value="${val(g === 'fix' ? eff(x) : x.a)}" placeholder="0,00" inputmode="decimal" aria-label="Importe de ${l}" autocomplete="off"><button type="button" class="ic" data-more aria-label="Opciones de ${l}">⋯</button></div>`; }
 function editor() {
@@ -128,7 +152,7 @@ function setPaid(x, on) { if (on) { x.p = 1; x.pd = iso(new Date()); } else { de
 let doneOpen = true;
 function payments(m) {
   const kindOf = x => x.k === 'f' ? GN[grp(x)] : x.k === 'd' ? 'Deuda' : 'Ahorro', L = ents(m.fix).filter(([, x]) => x.n || x.a), todo = L.filter(([, x]) => !x.p && x.a), done = L.filter(([, x]) => x.p), blank = L.filter(([, x]) => !x.p && !x.a).length;
-  const line = ([i, x]) => `<li class="pay ${x.p ? 'on' : ''}"><span><b>${esc(x.n || 'Sin nombre')}</b><small>${kindOf(x)}</small></span><span class="im">${eur(eff(x))}</span><button type="button" data-paid="${esc(i)}" aria-pressed="${!!x.p}" aria-label="${x.p ? 'Quitar pagado de' : 'Marcar como pagado:'} ${esc(x.n)}">${x.p ? '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.500 4.500L19 7.500"/></svg>Pagado' : 'Pagar'}</button>${x.p && x.pd ? `<small class="when">Pagado${payDay(x)}</small>` : ''}</li>`;
+  const line = ([i, x]) => `<li class="pay ${x.p ? 'on' : ''}"><span><b>${esc(x.n || 'Sin nombre')}</b><small>${kindOf(x)}${bankOf(x) ? ', ' + esc(banks()[x.b]) : ''}</small></span><span class="im">${eur(eff(x))}</span><button type="button" data-paid="${esc(i)}" aria-pressed="${!!x.p}" aria-label="${x.p ? 'Quitar pagado de' : 'Marcar como pagado:'} ${esc(x.n)}">${x.p ? '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.500 4.500L19 7.500"/></svg>Pagado' : 'Pagar'}</button>${x.p && x.pd ? `<small class="when">Pagado${payDay(x)}</small>` : ''}</li>`;
   return `<div class="gh"><h3>Por pagar</h3><b>${eur(sumBy(todo, e => e[1].a))}</b></div>${todo.length ? `<ul>${todo.map(line).join('')}</ul>` : `<p class="hint">${done.length ? 'No queda nada por pagar.' : 'Pon el importe de tus facturas en Plan, Fijos, y saldrán aquí.'}</p>`}
     ${blank ? `<button type="button" class="link" data-pay>${blank} sin importe: ponérselo en Plan</button>` : ''}
     ${done.length ? `<details class="gr done" ${doneOpen ? 'open' : ''}><summary><span>Ya pagado<small>${done.length} ${done.length === 1 ? 'pago' : 'pagos'}</small></span><b>${eur(sumBy(done, e => eff(e[1])))}</b></summary><ul>${done.map(line).join('')}</ul></details>` : ''}`;
@@ -178,6 +202,7 @@ function vGeneral() {
   const none = s => `<p class="hint">${s}</p>`;
   el.innerHTML = `${m.ok ? '' : start}<div class="sum four"><div><small>Tienes ahora</small><b class="${t.left < 0 ? 'warn' : ''}">${eur(t.left)}</b></div><div><small>Pagado</small><b>${eur(t.fix)}</b></div><div><small>Por pagar</small><b>${eur(t.due)}</b></div><div><small>Gastado día a día</small><b>${eur(t.sp)}</b></div></div>
     <div class="cols"><div>${split(m, t)}
+      ${byBank(m)}
       ${head('Ingresos', eur(t.in), 'inc')}${inc.length || m.r ? `<ul>${inc.map(x => li(x.n || 'Sin nombre', x.f === 0 ? 'Solo este mes' : '', x.a)).join('')}${m.r ? li('Sobró del mes anterior', '', m.r) : ''}</ul>` : none('Sin ingresos.')}
       ${head('Facturas', tot(F), 'fix')}${GR.map(([g, n]) => box(g, n, F.filter(x => grp(x) === g))).join('') || none('Sin importes todavía.')}
       ${head('Deudas y ahorro', tot([...D, ...A]), 'fix')}${box('d', 'Deudas', D) + box('a', 'Ahorro', A) || none('Sin deudas ni ahorro.')}</div>
@@ -224,8 +249,8 @@ function editLine(g, id) {
   const m = M(), x = m[g][id], used = g === 'cat' && vals(m.tx).some(t => t.c === id), rep = g !== 'cat';
   let ms = ''; for (let i = 0; i < 37; i++) { const k = shift(K, i); ms += `<option value="${k}" ${x.u === k ? 'selected' : ''}>${cap(name(k, 1))}</option>`; }
   ask(`<h2>${esc(x.n || 'Sin nombre')}</h2><div class="grid">${g === 'fix' ? `<label>Previsto<input id="e-a" inputmode="decimal" value="${val(x.a)}"></label><label>Pagado de verdad<input id="e-r" inputmode="decimal" value="${val(x.r)}" placeholder="Igual"></label><label class="w2">Tipo<select id="e-k">${ents(KN).map(([k, n]) => `<option value="${k}" ${x.k === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label><label class="w2">Grupo, si es factura<select id="e-g">${GR.map(([k, n]) => `<option value="${k}" ${grp(x) === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : `<label class="w2">${g === 'cat' ? 'Límite del mes' : 'Importe'}<input id="e-a" inputmode="decimal" value="${val(x.a)}"></label>`}
-    ${rep ? `<label class="chk w2"><input type="checkbox" id="e-f" ${x.f !== 0 ? 'checked' : ''}><span>Se repite todos los meses</span></label>` : ''}${g === 'fix' ? `<label class="w2">Último mes que se paga<select id="e-u"><option value="">Sin fecha final</option>${ms}</select></label>` : ''}</div>${used ? '<p class="hint">Tiene gastos apuntados, así que no se puede borrar.</p>' : ''}`,
-    () => { x.a = num($('e-a').value); if (rep) { if ($('e-f').checked) delete x.f; else x.f = 0; } if (g === 'fix') { const r = num($('e-r').value); if (r) { x.r = r; if (!x.p) setPaid(x, true); } else delete x.r; x.k = $('e-k').value; const og = grp(x); if (x.k === 'f' && $('e-g').value !== og) x.g = $('e-g').value; if (x.k === 'f') opened.add(grp(x)); const u = $('e-u').value; if (u) x.u = u; else delete x.u; } save(); render(); if (view === 'plan') hero(); },
+    ${g === 'inc' ? '' : `<label class="w2">Banco<select id="e-b">${bankOpts(bankOf(x))}</select></label>`}${rep ? `<label class="chk w2"><input type="checkbox" id="e-f" ${x.f !== 0 ? 'checked' : ''}><span>Se repite todos los meses</span></label>` : ''}${g === 'fix' ? `<label class="w2">Último mes que se paga<select id="e-u"><option value="">Sin fecha final</option>${ms}</select></label>` : ''}</div>${used ? '<p class="hint">Tiene gastos apuntados, así que no se puede borrar.</p>' : ''}`,
+    () => { x.a = num($('e-a').value); if (g !== 'inc' && $('e-b').value !== bankOf(x)) setBank(g, id, $('e-b').value); if (rep) { if ($('e-f').checked) delete x.f; else x.f = 0; } if (g === 'fix') { const r = num($('e-r').value); if (r) { x.r = r; if (!x.p) setPaid(x, true); } else delete x.r; x.k = $('e-k').value; const og = grp(x); if (x.k === 'f' && $('e-g').value !== og) x.g = $('e-g').value; if (x.k === 'f') opened.add(grp(x)); const u = $('e-u').value; if (u) x.u = u; else delete x.u; } save(); render(); if (view === 'plan') hero(); },
     used ? null : ['Borrar', () => change('Borrado', () => delete M()[g][id])]);
 }
 
@@ -240,6 +265,7 @@ document.addEventListener('click', e => {
   else if ('bill' in d) newBill(); else if ('fill' in d) change('Lista añadida', () => Object.assign(m.fix, starter(m.fix)));
   else if ('pay' in d) { step = 'fix'; if (view === 'plan') render(); else location.hash = '#plan'; }
   else if (d.go) { if (d.go === 'gastos') location.hash = '#gastos'; else { step = d.go; location.hash = '#plan'; } }
+  else if ('banks' in d) editBanks(); else if ('asg' in d) assign();
   else if (d.lim) editLine('cat', d.lim);
   else if (d.paid) { const x = m.fix[d.paid], on = !x.p, n = x.n || 'Pago'; change(on ? n + ': pagado' : n + ': vuelve a estar por pagar', () => setPaid(m.fix[d.paid], on)); } else if ('more' in d) { const r = b.closest('.row').dataset; editLine(r.g, r.id); }
   else if (d.rem) { m.r = +d.rem; save(); render(); }
@@ -319,7 +345,7 @@ async function readXls(file) {
 async function openXls(file) {
   note('Leyendo el Excel…'); let L; try { L = await readXls(file); } catch (e) { return note(e.message === 'hojas' ? 'No encuentro hojas con tu plantilla de meses.' : 'No he podido leer ese archivo. Tiene que ser .xlsx.'); } $('toast').hidden = true;
   ask(`<h2>Meses del Excel</h2><p>Marca los que quieras traer. Las copias van sin marcar.</p>${L.map((s, i) => `<label class="chk"><input type="checkbox" data-i="${i}" data-k="${s.k}" ${s.copy ? '' : 'checked'}><span>${esc(nice(s.nm))} ${s.k.slice(0, 4)}<small>${Object.keys(s.m.tx).length} gastos, ${eur(totals(s.m).in)} de ingresos${S.m[s.k] ? '. Sustituye al que ya tienes' : ''}</small></span></label>`).join('')}`,
-    () => { const on = [...$('dform').querySelectorAll('[data-i]:checked')]; if (!on.length) { note('Marca algún mes.'); return false; } change(`${on.length} ${on.length === 1 ? 'mes cargado' : 'meses cargados'}`, () => { for (const c of on) S.m[c.dataset.k] = L[c.dataset.i].m; }); location.hash = '#mes'; });
+    () => { const on = [...$('dform').querySelectorAll('[data-i]:checked')]; if (!on.length) { note('Marca algún mes.'); return false; } change(`${on.length} ${on.length === 1 ? 'mes cargado' : 'meses cargados'}`, () => { const bm = bankMap(); for (const c of on) { const m = S.m[c.dataset.k] = L[c.dataset.i].m; for (const g of ['fix', 'cat']) for (const x of vals(m[g])) { const b = bm[g + bare(x.n)]; if (b) x.b = b; } } }); location.hash = '#mes'; });
   $('dform').querySelector('.go').textContent = 'Cargar'; $('dform').onchange = e => { const c = e.target; if (c.dataset?.i && c.checked) $('dform').querySelectorAll(`[data-k="${c.dataset.k}"]`).forEach(o => { if (o !== c) o.checked = false; }); };
 }
 
