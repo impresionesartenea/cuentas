@@ -1,4 +1,4 @@
-const VER = "cuentas-13";
+const VER = "cuentas-14";
 'use strict';
 /* Datos: S.m['2027-01'] = { ok, r: lo que sobró, inc:{id:{n,a,f}}, fix:{id:{n,a,k,p,r,f,u}}, cat:{id:{n,a}}, tx:{id:{d,a,c,n,t}} }
    fix.k: f factura, d deuda, a ahorro · p pagado · r importe real · f:0 no se repite · u último mes */
@@ -185,6 +185,14 @@ const bar = (s, a) => `<span class="lvl ${a && s > a ? 'over' : ''}"><u style="w
 function room() { const el = $('q-room'), m = M(); if (!el) return; const c = m.cat[pickCat]; if (!c) { el.innerHTML = '<small>Elige una categoría y verás lo que te queda.</small>'; return; }
   const s = totals(m).by[pickCat] || 0, a = num($('q-a').value), q = r2(c.a - s), z = r2(q - a);
   el.innerHTML = !c.a ? `<b>${esc(c.n)} no tiene límite</b><small>Llevas ${eur(s)} este mes.</small>` : `<b class="${z < 0 ? 'warn' : ''}">${a ? z < 0 ? `Con este gasto te pasas en ${eur(-z)}` : `Después te quedarán ${eur(z)}` : q < 0 ? `Pasado en ${eur(-q)}` : `Te quedan ${eur(q)}`}</b>${bar(s + a, c.a)}<small>${esc(c.n)}: ${eur(s)} gastados de ${eur(c.a)}</small>`; }
+/* retenidos: tx.h = 1 mientras el banco no lo cobra. Ya restan como cualquier gasto; se ven los de todos los meses */
+const NC = 'sin-categoria', txN = (x, m) => x.n || (x.h ? 'Sin identificar' : m.cat[x.c]?.n || 'Sin categoría'), heldTag = x => x.h ? `Retenido${bankOf(x) ? ' en ' + esc(banks()[x.b]) : ''}` : '';
+const holds = () => Object.keys(S.m).flatMap(k => ents(S.m[k].tx).filter(([, x]) => x.h).map(([i, x]) => ({ k, i, x, m: S.m[k] })));
+function heldBox() {
+  const H = holds(); if (!H.length) return '';
+  const ago = x => { const n = Math.round((day0() - new Date(x.d + 'T00:00')) / 864e5); return `${shortD(new Date(x.d + 'T12:00'))}${n > 0 ? n === 1 ? ', hace 1 día' : `, hace ${n} días` : ''}`; }, old = x => (day0() - new Date(x.d + 'T00:00')) / 864e5 >= 15;
+  return `<div class="gh"><h3>Retenido por el banco</h3><b>${eur(sumBy(H, h => h.x.a))}</b></div><p class="hint">Ya está restado de lo que te queda.</p>${[...ents(banks()), ['', 'Sin banco']].map(([b, n]) => { const L = H.filter(h => bankOf(h.x) === b).sort((p, q) => p.x.d.localeCompare(q.x.d)); return L.length ? `<div class="day"><span>${esc(n)}</span><span>${eur(sumBy(L, h => h.x.a))}</span></div><ul>${L.map(({ k, i, x, m }) => `<li class="pay"><span><b>${esc(txN(x, m))}</b><small class="${old(x) ? 'warn' : ''}">${ago(x)}</small></span><span class="im">${eur(x.a)}</span><button type="button" data-held="${esc(i)}" data-k="${k}" aria-label="Revisar ${esc(txN(x, m))}, ${eur(x.a)}">Revisar</button></li>`).join('')}</ul>` : ''; }).join('')}`;
+}
 function vGastos() { vDia(); vLista(); }
 function vDia() {
   const m = M(), el = $('dia'), now = keyOf(new Date()), [a, b] = span(K); if (!m) { el.innerHTML = `<div class="empty"><b>${cap(name(K))} está sin empezar</b></div><button type="button" class="btn go" data-prep>Preparar ${name(K)}</button>`; return; }
@@ -193,7 +201,8 @@ function vDia() {
     <form id="add"><label class="big" style="margin-top:16px">Importe<input id="q-a" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
     ${kind === 'g' ? `<div class="chips" role="group" aria-label="Categoría">${cats.map(([i, c]) => `<button type="button" data-cat="${esc(i)}" aria-pressed="${i === pickCat}">${esc(c.n)}</button>`).join('')}</div><div id="q-room" aria-live="polite"></div>` : ''}
     <div class="grid" style="margin-top:14px;${kind === 'i' ? 'grid-template-columns:1fr' : ''}"><label>${kind === 'g' ? 'Dónde o en qué' : 'De dónde viene'}<input id="q-n" autocomplete="off"></label>${kind === 'g' ? `<label>Fecha<input id="q-d" type="date" value="${K === now ? iso(new Date()) : iso(K < now ? b : a)}"></label>` : ''}</div>
-    <div class="do"><button class="btn go">${kind === 'g' ? 'Apuntar gasto' : 'Sumar ingreso'}</button></div></form>
+    ${kind === 'g' ? `<label class="chk" style="margin-top:8px"><input type="checkbox" id="q-h"><span>El banco lo tiene retenido<small>Si no sabes qué es, deja vacío lo demás.</small></span></label><label id="q-bl" hidden>Banco<select id="q-b">${bankOpts('')}</select></label>` : ''}
+    <div class="do"><button class="btn go">${kind === 'g' ? 'Apuntar gasto' : 'Sumar ingreso'}</button></div></form>${heldBox()}
     <h3 style="margin-top:0">Cuánto queda hasta el límite</h3>${limits(m, t)}`; room();
 }
 function vLista() {
@@ -202,9 +211,9 @@ function vLista() {
   if (!$('g-q')) el.innerHTML = '<h3>Gastos apuntados</h3><input id="g-q" type="search" placeholder="Busca: mercadona, farmacia…" aria-label="Buscar gasto"><div class="chips line" id="g-c"></div><div id="g-l"></div>';
   if ($('g-q').value !== query) $('g-q').value = query; const cn = c => m.cat[c]?.n || 'Sin categoría';
   $('g-c').innerHTML = `<button type="button" data-fil="" aria-pressed="${!filter}">Todos</button>` + ids.map(i => `<button type="button" data-fil="${esc(i)}" aria-pressed="${filter === i}">${esc(cn(i))}</button>`).join('');
-  const q = flat(query), L = ents(m.tx).filter(([, x]) => (!filter || x.c === filter) && (!q || flat((x.n || '') + ' ' + cn(x.c)).includes(q))).sort(([, a], [, b]) => b.d.localeCompare(a.d) || b.t - a.t);
+  const q = flat(query), L = ents(m.tx).filter(([, x]) => (!filter || x.c === filter) && (!q || flat(txN(x, m) + ' ' + cn(x.c) + ' ' + heldTag(x)).includes(q))).sort(([, a], [, b]) => b.d.localeCompare(a.d) || b.t - a.t);
   let h = `<div class="day" style="color:var(--ink)"><span>${L.length} ${L.length === 1 ? 'gasto' : 'gastos'}</span><span>${eur(sumBy(L, e => e[1].a))}</span></div>`, d = '';
-  for (const [i, x] of L) { if (x.d !== d) { d = x.d; const D = new Date(d + 'T12:00'); h += `<div class="day"><span>${cap(D.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' }))}</span><span>${eur(sumBy(L.filter(e => e[1].d === d), e => e[1].a))}</span></div>`; } h += `<button type="button" class="tx" data-tx="${esc(i)}"><span><b>${esc(x.n || cn(x.c))}</b>${x.n ? `<small>${esc(cn(x.c))}</small>` : ''}</span><span>${eur(x.a)}</span></button>`; }
+  for (const [i, x] of L) { if (x.d !== d) { d = x.d; const D = new Date(d + 'T12:00'); h += `<div class="day"><span>${cap(D.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' }))}</span><span>${eur(sumBy(L.filter(e => e[1].d === d), e => e[1].a))}</span></div>`; } h += `<button type="button" class="tx" data-tx="${esc(i)}"><span><b>${esc(txN(x, m))}</b>${x.n || x.h ? `<small>${esc(cn(x.c))}${x.h ? ', ' + heldTag(x).replace('R', 'r') : ''}</small>` : ''}</span><span>${eur(x.a)}</span></button>`; }
   $('g-l').innerHTML = L.length ? h : `<div class="empty">${query || filter ? 'No hay gastos con esa búsqueda.' : 'Todavía no hay ninguno.'}</div>`;
 }
 function vPlan() { const el = $('plan'); if (!M()) { el.innerHTML = `<div class="empty"><b>${cap(name(K))} está sin empezar</b></div><button type="button" class="btn go" data-prep>Preparar ${name(K)}</button>`; return; } el.innerHTML = editor() + `<div class="do"><button type="button" class="link warn" data-delm>Borrar ${name(K, 1)}</button></div>`; sums(el); }
@@ -225,8 +234,8 @@ function vGeneral() {
       ${head('Ingresos', eur(t.in), 'inc')}${`<ul>${li('Remanente', 'Del mes anterior', m.r || 0)}${inc.map(x => li(x.n || 'Sin nombre', x.f === 0 ? 'Solo este mes' : '', x.a)).join('')}</ul>`}
       ${head('Facturas', tot(F), 'fix')}${GR.map(([g, n]) => box(g, n, F.filter(x => grp(x) === g))).join('') || none('Sin importes todavía.')}
       ${head('Deudas y ahorro', tot([...D, ...A]), 'fix')}${box('d', 'Deudas', D) + box('a', 'Ahorro', A) || none('Sin deudas ni ahorro.')}</div>
-    <div>${head('Límites del día a día', eur(t.lim), 'cat')}${limits(m, t)}
-      ${head('Últimos gastos', eur(t.sp), 'gastos')}${tx.slice(0, 6).map(([i, x]) => `<button type="button" class="tx" data-tx="${esc(i)}"><span><b>${esc(x.n || m.cat[x.c]?.n || 'Sin categoría')}</b><small>${esc(m.cat[x.c]?.n || 'Sin categoría')}, ${shortD(new Date(x.d + 'T12:00'))}</small></span><span>${eur(x.a)}</span></button>`).join('') || none('Todavía no hay ninguno.')}</div></div>`;
+    <div>${heldBox()}${head('Límites del día a día', eur(t.lim), 'cat')}${limits(m, t)}
+      ${head('Últimos gastos', eur(t.sp), 'gastos')}${tx.slice(0, 6).map(([i, x]) => `<button type="button" class="tx" data-tx="${esc(i)}"><span><b>${esc(txN(x, m))}</b><small>${esc(m.cat[x.c]?.n || 'Sin categoría')}, ${shortD(new Date(x.d + 'T12:00'))}</small></span><span>${eur(x.a)}</span></button>`).join('') || none('Todavía no hay ninguno.')}</div></div>`;
 }
 /* posibles ingresos: m.pos = { id: { n, a } }. No entran en ningún total hasta que llegan */
 const posSum = m => sumBy(vals(m?.pos), x => x.a);
@@ -269,10 +278,10 @@ function route() { const v = location.hash.slice(1), all = ['mes', 'general', 'g
 /* ventanas */
 let onSave; function ask(html, fn, del) { $('dform').innerHTML = html + `<div class="foot"><button type="button" class="btn" data-close>Cancelar</button><button class="btn go" value="ok">Guardar</button>${del ? `<button type="button" class="link warn" data-del>${del[0]}</button>` : ''}</div>`; onSave = fn; $('dform').querySelector('[data-del]')?.addEventListener('click', () => { $('dlg').close(); del[1](); }); $('dlg').showModal(); }
 $('dform').onsubmit = e => { e.preventDefault(); if (onSave() !== false) $('dlg').close(); };
-function editTx(id) {
-  const m = M(), x = m.tx[id], opts = ents(m.cat); if (!m.cat[x.c]) opts.push([x.c, { n: 'Sin categoría' }]);
-  ask(`<h2>Cambiar gasto</h2><div class="grid"><label class="w2 big">Importe<input id="e-a" inputmode="decimal" value="${val(x.a)}"></label><label class="w2">Categoría<select id="e-c">${opts.map(([i, c]) => `<option value="${esc(i)}" ${i === x.c ? 'selected' : ''}>${esc(c.n)}</option>`).join('')}</select></label><label>Dónde o en qué<input id="e-n" value="${esc(x.n)}" autocomplete="off"></label><label>Fecha<input id="e-d" type="date" value="${x.d}"></label></div>`,
-    () => { const a = num($('e-a').value); if (!a) { note('Pon un importe.'); return false; } Object.assign(x, { a, c: $('e-c').value, n: $('e-n').value.trim(), d: $('e-d').value || x.d }); save(); render(); }, ['Borrar gasto', () => change('Gasto borrado', () => delete M().tx[id])]);
+function editTx(id, k = K, rev) {
+  const m = S.m[k], x = m.tx[id], opts = ents(m.cat); if (!m.cat[x.c]) opts.push([x.c, { n: 'Sin categoría' }]);
+  ask(`<h2>${rev ? '¿Qué ha pasado con este pago?' : 'Cambiar gasto'}</h2>${rev ? '<p>Pon el importe que te han cobrado al final y, si ya lo sabes, el comercio.</p>' : ''}<div class="grid"><label class="w2 big">Importe<input id="e-a" inputmode="decimal" value="${val(x.a)}"></label><label class="w2">Categoría<select id="e-c">${opts.map(([i, c]) => `<option value="${esc(i)}" ${i === x.c ? 'selected' : ''}>${esc(c.n)}</option>`).join('')}</select></label><label>Dónde o en qué<input id="e-n" value="${esc(x.n)}" autocomplete="off"></label><label>Fecha<input id="e-d" type="date" value="${x.d}"></label><label class="w2">Banco<select id="e-b">${bankOpts(bankOf(x))}</select></label><label class="chk w2"><input type="checkbox" id="e-h" ${x.h && !rev ? 'checked' : ''}><span>${rev ? 'Sigue retenido' : 'El banco lo tiene retenido'}</span></label></div>`,
+    () => { const a = num($('e-a').value); if (!a) { note('Pon un importe.'); return false; } Object.assign(x, { a, c: $('e-c').value, n: $('e-n').value.trim(), d: $('e-d').value || x.d }); if ($('e-b').value) x.b = $('e-b').value; else delete x.b; const was = x.h; if ($('e-h').checked) x.h = 1; else delete x.h; save(); render(); if (was && !x.h) note('Cobrado: ya no está retenido'); }, rev ? ['Me lo han devuelto: quitarlo', () => change('Pago quitado', () => delete S.m[k].tx[id])] : ['Borrar gasto', () => change('Gasto borrado', () => delete S.m[k].tx[id])]);
 }
 function editLine(g, id) {
   const m = M(), x = m[g][id], used = g === 'cat' && vals(m.tx).some(t => t.c === id), rep = g !== 'cat';
@@ -303,7 +312,7 @@ document.addEventListener('click', e => {
   else if (d.kind) { kind = d.kind; render(); }
   else if (d.cat) { pickCat = d.cat; b.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); room(); }
   else if ('fil' in d) { filter = d.fil; vLista(); }
-  else if (d.tx) editTx(d.tx);
+  else if (d.tx) editTx(d.tx); else if (d.held) editTx(d.held, d.k, 1);
   else if ('delm' in d) change(`${cap(name(K, 1))} borrado`, () => delete S.m[K]);
   else if ('close' in d) $('dlg').close();
 });
@@ -315,7 +324,8 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   const el = e.target, r = el.closest('.row');
-  if (r && 'p' in el.dataset) { const x = M()[r.dataset.g][r.dataset.id]; setPaid(x, el.checked); r.classList.toggle('paid', el.checked); r.querySelector('.am').value = val(eff(x)); save(); hero(); sums($(view === 'mes' ? 'mes' : 'plan')); }
+  if (el.id === 'q-h') $('q-bl').hidden = !el.checked;
+  else if (r && 'p' in el.dataset) { const x = M()[r.dataset.g][r.dataset.id]; setPaid(x, el.checked); r.classList.toggle('paid', el.checked); r.querySelector('.am').value = val(eff(x)); save(); hero(); sums($(view === 'mes' ? 'mes' : 'plan')); }
   else if ('xls' in el.dataset && el.files[0]) { const f = el.files[0]; el.value = ''; openXls(f); }
   else if (el.id === 's-d') { const n = Math.round(num(el.value)); S.set.d = Math.min(28, Math.max(1, n || 1)); K = keyOf(new Date()); el.value = S.set.d; save(); setHint(); }
 });
@@ -323,8 +333,8 @@ document.addEventListener('toggle', e => { if (e.target.classList?.contains('don
 document.addEventListener('submit', e => {
   if (e.target.id !== 'add') return; e.preventDefault(); const m = M(), a = num($('q-a').value), n = $('q-n').value.trim(); if (!a) { note('Pon un importe.'); $('q-a').focus(); return; }
   if (kind === 'i') return change(`${eur(a)} sumados`, () => { m.inc[uid()] = { n: n || 'Ingreso extra', a, f: 0 }; kind = 'g'; });
-  if (!pickCat) return note('Elige una categoría.');
-  const d = $('q-d').value || iso(new Date()), c = pickCat; change(`${eur(a)} en ${m.cat[c].n}`, () => { m.tx[uid()] = { d, a, c, n, t: Date.now() }; pickCat = ''; });
+  const h = $('q-h').checked, bk = $('q-b').value; if (!pickCat && !h) return note('Elige una categoría.');
+  const d = $('q-d').value || iso(new Date()), c = pickCat || NC; change(h ? `${eur(a)} apuntados como retenidos` : `${eur(a)} en ${m.cat[c].n}`, () => { m.tx[uid()] = { d, a, c, n, t: Date.now(), ...(h ? { h: 1, ...(bk ? { b: bk } : {}) } : {}) }; pickCat = ''; });
 });
 
 /* Excel: plantilla de presupuesto con una hoja por mes */
