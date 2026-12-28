@@ -1,4 +1,4 @@
-const VER = "cuentas-14";
+const VER = "cuentas-15";
 'use strict';
 /* Datos: S.m['2027-01'] = { ok, r: lo que sobró, inc:{id:{n,a,f}}, fix:{id:{n,a,k,p,r,f,u}}, cat:{id:{n,a}}, tx:{id:{d,a,c,n,t}} }
    fix.k: f factura, d deuda, a ahorro · p pagado · r importe real · f:0 no se repite · u último mes */
@@ -273,7 +273,7 @@ function render() {
   document.querySelectorAll('[data-mon]').forEach(e => e.innerHTML = arrows(cap(name(K, 1)), 'data-m'));
   ({ mes: vMes, general: vGeneral, gastos: vGastos, plan: vPlan, posibles: vPosibles, anio: vAnio, ajustes: vAjustes })[view]();
 }
-function route() { const v = location.hash.slice(1), all = ['mes', 'general', 'gastos', 'plan', 'posibles', 'anio', 'ajustes']; view = all.includes(v) ? v : 'mes'; all.forEach((x, i) => { $('v-' + x).hidden = x !== view; const a = document.querySelector(`nav a[href="#${x}"]`); x === view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); if (x === view) a.parentNode.style.setProperty('--i', i); }); scrollTo(0, 0); render(); }
+function route() { const v = location.hash.slice(1), all = ['mes', 'general', 'gastos', 'plan', 'posibles', 'anio', 'ajustes']; view = all.includes(v) ? v : 'mes'; all.forEach((x, i) => { $('v-' + x).hidden = x !== view; const a = document.querySelector(`nav a[href="#${x}"]`); x === view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); if (x === view) a.parentNode.style.setProperty('--i', i); }); $('main').scrollTo(0, 0); render(); }
 
 /* ventanas */
 let onSave; function ask(html, fn, del) { $('dform').innerHTML = html + `<div class="foot"><button type="button" class="btn" data-close>Cancelar</button><button class="btn go" value="ok">Guardar</button>${del ? `<button type="button" class="link warn" data-del>${del[0]}</button>` : ''}</div>`; onSave = fn; $('dform').querySelector('[data-del]')?.addEventListener('click', () => { $('dlg').close(); del[1](); }); $('dlg').showModal(); }
@@ -298,7 +298,7 @@ document.addEventListener('click', e => {
   if (d.m) { K = shift(K, +d.m); render(); } else if (d.y) { K = shift(K, 12 * d.y); render(); }
   else if ('prep' in d) prepare();
   else if (d.step) { step = d.step; render(); }
-  else if ('next' in d) { if (step === 'cat') { m.ok = 1; for (const g of ['inc', 'fix', 'cat']) for (const [i, x] of ents(m[g])) if (!x.n.trim() || (g === 'inc' && !x.a)) delete m[g][i]; step = 'inc'; save(); note(`${cap(name(K))} en marcha`); } else step = step === 'inc' ? 'fix' : 'cat'; render(); scrollTo({ top: view === 'mes' && innerWidth < 900 && !m.ok ? $('mes').offsetTop : 0 }); }
+  else if ('next' in d) { if (step === 'cat') { m.ok = 1; for (const g of ['inc', 'fix', 'cat']) for (const [i, x] of ents(m[g])) if (!x.n.trim() || (g === 'inc' && !x.a)) delete m[g][i]; step = 'inc'; save(); note(`${cap(name(K))} en marcha`); } else step = step === 'inc' ? 'fix' : 'cat'; render(); $('main').scrollTo({ top: view === 'mes' && innerWidth < 900 && !m.ok ? $('mes').offsetTop : 0 }); }
   else if (d.new) { const g = 'fda'.includes(d.new) ? 'fix' : d.new === 'extra' ? 'inc' : d.new, id = uid(); m[g] ||= {}; m[g][id] = { n: '', a: 0, ...(g === 'fix' ? { k: d.new, ...(d.in ? { g: d.in } : {}) } : d.new === 'extra' ? { f: 0 } : {}) }; save(); render(); document.querySelector(`#v-${view} [data-id="${id}"] [data-f=n]`)?.focus(); }
   else if ('bill' in d) newBill(); else if ('fill' in d) change('Lista añadida', () => Object.assign(m.fix, starter(m.fix)));
   else if ('pay' in d) { step = 'fix'; if (view === 'plan') render(); else location.hash = '#plan'; }
@@ -471,7 +471,9 @@ for (const m of vals(S.m)) if (!m.ok && m.inc?.sueldo && Object.keys(m.inc).leng
 let inst; addEventListener('beforeinstallprompt', e => { e.preventDefault(); inst = e; $('inst').hidden = $('inst-b').hidden = false; $('inst-t').textContent = 'Ábrela como una app más, también sin conexión.'; });
 $('inst-b').onclick = async () => { inst.prompt(); await inst.userChoice; $('inst').hidden = true; };
 if (/iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone) { $('inst').hidden = false; $('inst-t').textContent = 'En Safari, pulsa Compartir y luego «Añadir a pantalla de inicio».'; }
-addEventListener('hashchange', route); let rw = innerWidth; addEventListener('resize', () => { if (innerWidth === rw) return; rw = innerWidth; if (view === 'mes') hero(); if (view === 'anio') vAnio(); });
+addEventListener('hashchange', () => { route(); $('main').focus({ preventScroll: true }); });
+/* el iPhone puede dejar la pantalla corrida al cerrar el teclado */
+addEventListener('focusout', () => setTimeout(() => { if (!document.activeElement?.matches('input,select')) scrollTo(0, 0); }, 60)); let rw = innerWidth; addEventListener('resize', () => { if (innerWidth === rw) return; rw = innerWidth; if (view === 'mes') hero(); if (view === 'anio') vAnio(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { later(300); remind(); } }); addEventListener('online', () => later(300));
 addEventListener('storage', e => { if (e.key === KEY && e.newValue) { S = JSON.parse(e.newValue); if (!document.activeElement?.matches('input,select')) render(); } });
 navigator.storage?.persist?.(); route(); later(300);
