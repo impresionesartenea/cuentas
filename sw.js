@@ -1,5 +1,5 @@
 // Guarda la app para usarla sin conexión. La misma versión va en index.html (meta version) y en la primera línea de app.js.
-const VER = 'cuentas-17', FILES = ['./', 'app.js', 'icono.svg', 'icono-192.png', 'icono-512.png', 'app.webmanifest'];
+const VER = 'cuentas-18', FILES = ['./', 'app.js', 'icono.svg', 'icono-192.png', 'icono-512.png', 'app.webmanifest'];
 async function install() {
   const got = await Promise.all(FILES.map(async f => { const r = await fetch(new Request(f, { cache: 'reload' })); if (!r.ok || ((f === './' || f === 'app.js') && !(await r.clone().text()).includes(VER + '"'))) throw Error(f); return [f, r]; }));
   const c = await caches.open(VER); await Promise.all(got.map(([f, r]) => c.put(f, r)));

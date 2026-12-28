@@ -1,4 +1,4 @@
-const VER = "cuentas-17";
+const VER = "cuentas-18";
 'use strict';
 /* Datos: S.m['2027-01'] = { ok, r: lo que sobró, inc:{id:{n,a,f}}, fix:{id:{n,a,k,p,r,f,u}}, cat:{id:{n,a}}, tx:{id:{d,a,c,n,t}} }
    fix.k: f factura, d deuda, a ahorro · p pagado · r importe real · f:0 no se repite · u último mes */
@@ -112,11 +112,17 @@ function dues() {
   return out.sort((a, b) => a.d.localeCompare(b.d));
 }
 /* cuánto enviar a cada cuenta: sus fijos, pagados o no, y los límites que se gastan desde ella */
+/* resumen de un grupo de fijos: lo que falta va primero; lo retenido no falta, pero tampoco está cobrado */
+function owed(L) {
+  const s = f => sumBy(L.filter(f), eff), due = s(x => !x.p), held = s(x => x.p && x.h), paid = s(x => x.p && !x.h);
+  return !L.length ? '' : (due ? `<small class="due">Falta por pagar: ${eur(due)}</small>` : held ? '' : '<small class="ok">Todo pagado</small>') + (held ? `<small>Retenido: ${eur(held)}</small>` : '') + (paid && (due || held) ? `<small>Ya pagado: ${eur(paid)}</small>` : '');
+}
+const dueFirst = L => [...L].sort((a, b) => !!a.p - !!b.p || (a.p ? 0 : (dueDate(a, K) || 9e15) - (dueDate(b, K) || 9e15)));
 function byBank(m) {
-  const L = [...vals(m.fix).filter(x => eff(x)).map(x => ({ n: x.n, a: eff(x), b: bankOf(x), p: x.p && !x.h, s: x.p ? paidTxt(x) : dueTxt(x)?.t || 'Por pagar' })), ...vals(m.cat).filter(x => x.a).map(x => ({ n: x.n, a: x.a, b: bankOf(x), s: 'Límite del día a día' }))];
-  const box = (id, n) => { const I = L.filter(x => x.b === id), paid = sumBy(I.filter(x => x.p), x => x.a); if (!id && !I.length) return '';
-    return `<details class="gr" data-gr="bk-${esc(id)}" ${opened.has('bk-' + id) ? 'open' : ''}><summary><span>${esc(n)}<small class="${id ? '' : 'warn'}">${I.length ? `${I.length} ${I.length === 1 ? 'pago' : 'pagos'}${paid ? `, ${eur(paid)} ya pagados` : ''}` : 'Nada asignado'}</small></span><b>${eur(sumBy(I, x => x.a))}</b></summary>${I.length ? `<ul>${I.map(x => `<li class="ln ${x.p ? 'on' : ''}"><span>${esc(x.n || 'Sin nombre')}<small>${x.s}</small></span><b>${eur(x.a)}</b></li>`).join('')}</ul>` : '<p class="hint" style="margin:0 4px 14px">Pulsa «Asignar pagos a los bancos».</p>'}</details>`; };
-  return `<div class="gh"><h3>Enviar a cada banco</h3><b>${eur(sumBy(L.filter(x => x.b), x => x.a))}</b></div><button type="button" class="link ed" data-banks>Cambiar nombres</button>${ents(banks()).map(([i, n]) => box(i, n)).join('')}${box('', 'Sin banco')}<button type="button" class="btn" data-asg>Asignar pagos a los bancos</button>`;
+  const L = [...dueFirst(vals(m.fix).filter(x => eff(x))).map(x => ({ n: x.n, a: eff(x), b: bankOf(x), p: x.p && !x.h, s: x.p ? paidTxt(x) : dueTxt(x)?.t || 'Por pagar' })), ...vals(m.cat).filter(x => x.a).map(x => ({ n: x.n, a: x.a, b: bankOf(x), s: 'Límite del día a día' }))];
+  const box = (id, n) => { const I = L.filter(x => x.b === id), F = vals(m.fix).filter(x => eff(x) && bankOf(x) === id); if (!id && !I.length) return '';
+    return `<details class="gr" data-gr="bk-${esc(id)}" ${opened.has('bk-' + id) ? 'open' : ''}><summary><span class="${id ? '' : 'warn'}">${esc(n)}${owed(F) || `<small>${I.length ? 'Solo límites del día a día' : 'Nada asignado'}</small>`}</span><b>${eur(sumBy(I, x => x.a))}</b></summary>${I.length ? `<ul>${I.map(x => `<li class="ln ${x.p ? 'on' : ''}"><span>${esc(x.n || 'Sin nombre')}<small>${x.s}</small></span><b>${eur(x.a)}</b></li>`).join('')}</ul>` : '<p class="hint" style="margin:0 4px 14px">Pulsa «Asignar pagos a los bancos».</p>'}</details>`; };
+  return `<div class="gh"><h3>Enviar a cada banco</h3><b>${eur(sumBy(L.filter(x => x.b), x => x.a))}</b></div><div class="owed">${owed(vals(m.fix).filter(x => eff(x)))}</div><button type="button" class="link ed" data-banks>Cambiar nombres</button>${ents(banks()).map(([i, n]) => box(i, n)).join('')}${box('', 'Sin banco')}<button type="button" class="btn" data-asg>Asignar pagos a los bancos</button>`;
 }
 function newBill() {
   ask(`<h2>Nueva factura</h2><div class="grid"><label class="w2">Nombre<input id="e-n" autocomplete="off"></label><label>Importe<input id="e-a" inputmode="decimal" placeholder="0,00"></label><label>Grupo<select id="e-g"><option value="">Automático</option>${GR.map(([g, n]) => `<option value="${g}">${n}</option>`).join('')}</select></label><label>Banco<select id="e-b">${bankOpts('')}</select></label><label>Día en que se cobra<input id="e-dd" inputmode="numeric" placeholder="1 a 31" autocomplete="off"></label></div>`,
@@ -239,7 +245,7 @@ function vGeneral() {
   const t = totals(m), li = (n, s, a, c = '') => `<li class="ln ${c}"><span>${esc(n)}${s ? `<small>${s}</small>` : ''}</span><b>${eur(a)}</b></li>`;
   const head = (n, a, go) => `<div class="gh"><h3>${n}</h3><b>${a}</b></div><button type="button" class="link ed" data-go="${go}">${go === 'gastos' ? 'Ver todos' : 'Cambiar'}</button>`;
   const inc = vals(m.inc).filter(x => x.a), fix = vals(m.fix).filter(x => eff(x)), tot = L => eur(sumBy(L, eff));
-  const box = (g, n, L) => { if (!L.length) return ''; const p = L.filter(x => x.p && !x.h).length; return `<details class="gr" data-gr="${g}" ${opened.has(g) ? 'open' : ''}><summary><span>${n}<small class="${p === L.length ? 'ok' : ''}">${p === L.length ? 'Todo pagado' : p ? `${p} de ${L.length} pagadas` : 'Sin pagar'}</small></span><b>${tot(L)}</b></summary><ul>${L.map(x => li(x.n || 'Sin nombre', x.p ? paidTxt(x) : dueTxt(x)?.t || 'Por pagar', eff(x), x.p && !x.h ? 'on' : '')).join('')}</ul></details>`; };
+  const box = (g, n, L) => { if (!L.length) return ''; return `<details class="gr" data-gr="${g}" ${opened.has(g) ? 'open' : ''}><summary><span>${n}${owed(L)}</span><b>${tot(L)}</b></summary><ul>${dueFirst(L).map(x => li(x.n || 'Sin nombre', x.p ? paidTxt(x) : dueTxt(x)?.t || 'Por pagar', eff(x), x.p && !x.h ? 'on' : '')).join('')}</ul></details>`; };
   const F = fix.filter(x => x.k === 'f'), D = fix.filter(x => x.k === 'd'), A = fix.filter(x => x.k === 'a'), tx = ents(m.tx).sort(([, a], [, b]) => b.d.localeCompare(a.d) || b.t - a.t);
   const none = s => `<p class="hint">${s}</p>`;
   el.innerHTML = `${m.ok ? '' : start}<div class="sum four"><div><small>Tienes ahora</small><b class="${t.left < 0 ? 'warn' : ''}">${eur(t.left)}</b></div><div><small>Pagado</small><b>${eur(t.fix)}</b></div><div><small>Por pagar</small><b>${eur(t.due)}</b></div><div><small>Gastado día a día</small><b>${eur(t.sp)}</b></div></div>
@@ -247,7 +253,7 @@ function vGeneral() {
       ${posSum(m) ? posBox(m, t) + '<button type="button" class="link ed" data-go="posibles">Cambiar posibles ingresos</button>' : ''}
       ${byBank(m)}
       ${head('Ingresos', eur(t.in), 'inc')}${`<ul>${li('Remanente', 'Del mes anterior', m.r || 0)}${inc.map(x => li(x.n || 'Sin nombre', x.f === 0 ? 'Solo este mes' : '', x.a)).join('')}</ul>`}
-      ${head('Facturas', tot(F), 'fix')}${GR.map(([g, n]) => box(g, n, F.filter(x => grp(x) === g))).join('') || none('Sin importes todavía.')}
+      ${head('Facturas', tot(F), 'fix')}<div class="owed">${owed(F)}</div>${GR.map(([g, n]) => box(g, n, F.filter(x => grp(x) === g))).join('') || none('Sin importes todavía.')}
       ${head('Deudas y ahorro', tot([...D, ...A]), 'fix')}${box('d', 'Deudas', D) + box('a', 'Ahorro', A) || none('Sin deudas ni ahorro.')}</div>
     <div>${heldBox()}${head('Límites del día a día', eur(t.lim), 'cat')}${limits(m, t)}
       ${head('Últimos gastos', eur(t.sp), 'gastos')}${tx.slice(0, 6).map(([i, x]) => `<button type="button" class="tx" data-tx="${esc(i)}"><span><b>${esc(txN(x, m))}</b><small>${esc(m.cat[x.c]?.n || 'Sin categoría')}, ${shortD(new Date(x.d + 'T12:00'))}</small></span><span>${eur(x.a)}</span></button>`).join('') || none('Todavía no hay ninguno.')}</div></div>`;
