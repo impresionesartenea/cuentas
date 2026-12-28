@@ -1,4 +1,4 @@
-const VER = "cuentas-6";
+const VER = "cuentas-7";
 'use strict';
 /* Datos: S.m['2027-01'] = { ok, r: lo que sobró, inc:{id:{n,a,f}}, fix:{id:{n,a,k,p,r,f,u}}, cat:{id:{n,a}}, tx:{id:{d,a,c,n,t}} }
    fix.k: f factura, d deuda, a ahorro · p pagado · r importe real · f:0 no se repite · u último mes */
@@ -166,6 +166,24 @@ function vLista() {
   $('g-l').innerHTML = L.length ? h : `<div class="empty">${query || filter ? 'No hay gastos con esa búsqueda.' : 'Todavía no hay ninguno.'}</div>`;
 }
 function vPlan() { const el = $('plan'); if (!M()) { el.innerHTML = `<div class="empty"><b>${cap(name(K))} está sin empezar</b></div><button type="button" class="btn go" data-prep>Preparar ${name(K)}</button>`; return; } el.innerHTML = editor() + `<div class="do"><button type="button" class="link warn" data-delm>Borrar ${name(K, 1)}</button></div>`; sums(el); }
+/* vista general: todos los apartados del mes en una pantalla */
+function vGeneral() {
+  const m = M(), el = $('general'), start = `<a class="btn go" href="#mes">Preparar ${name(K)}</a>`;
+  if (!m) { el.innerHTML = `<div class="empty"><b>${cap(name(K))} está sin empezar</b></div>${start}`; return; }
+  const t = totals(m), li = (n, s, a, c = '') => `<li class="ln ${c}"><span>${esc(n)}${s ? `<small>${s}</small>` : ''}</span><b>${eur(a)}</b></li>`;
+  const head = (n, a, go) => `<div class="gh"><h3>${n}</h3><b>${a}</b></div><button type="button" class="link ed" data-go="${go}">${go === 'gastos' ? 'Ver todos' : 'Cambiar'}</button>`;
+  const inc = vals(m.inc).filter(x => x.a), fix = vals(m.fix).filter(x => eff(x)), tot = L => eur(sumBy(L, eff));
+  const box = (g, n, L) => { if (!L.length) return ''; const p = L.filter(x => x.p).length; return `<details class="gr" data-gr="${g}" ${opened.has(g) ? 'open' : ''}><summary><span>${n}<small class="${p === L.length ? 'ok' : ''}">${p === L.length ? 'Todo pagado' : p ? `${p} de ${L.length} pagadas` : 'Sin pagar'}</small></span><b>${tot(L)}</b></summary><ul>${L.map(x => li(x.n || 'Sin nombre', x.p ? 'Pagado' + payDay(x) : 'Por pagar', eff(x), x.p ? 'on' : '')).join('')}</ul></details>`; };
+  const F = fix.filter(x => x.k === 'f'), D = fix.filter(x => x.k === 'd'), A = fix.filter(x => x.k === 'a'), tx = ents(m.tx).sort(([, a], [, b]) => b.d.localeCompare(a.d) || b.t - a.t);
+  const none = s => `<p class="hint">${s}</p>`;
+  el.innerHTML = `${m.ok ? '' : start}<div class="sum four"><div><small>Tienes ahora</small><b class="${t.left < 0 ? 'warn' : ''}">${eur(t.left)}</b></div><div><small>Pagado</small><b>${eur(t.fix)}</b></div><div><small>Por pagar</small><b>${eur(t.due)}</b></div><div><small>Gastado día a día</small><b>${eur(t.sp)}</b></div></div>
+    <div class="cols"><div>${split(m, t)}
+      ${head('Ingresos', eur(t.in), 'inc')}${inc.length || m.r ? `<ul>${inc.map(x => li(x.n || 'Sin nombre', x.f === 0 ? 'Solo este mes' : '', x.a)).join('')}${m.r ? li('Sobró del mes anterior', '', m.r) : ''}</ul>` : none('Sin ingresos.')}
+      ${head('Facturas', tot(F), 'fix')}${GR.map(([g, n]) => box(g, n, F.filter(x => grp(x) === g))).join('') || none('Sin importes todavía.')}
+      ${head('Deudas y ahorro', tot([...D, ...A]), 'fix')}${box('d', 'Deudas', D) + box('a', 'Ahorro', A) || none('Sin deudas ni ahorro.')}</div>
+    <div>${head('Límites del día a día', eur(t.lim), 'cat')}${limits(m, t)}
+      ${head('Últimos gastos', eur(t.sp), 'gastos')}${tx.slice(0, 6).map(([i, x]) => `<button type="button" class="tx" data-tx="${esc(i)}"><span><b>${esc(x.n || m.cat[x.c]?.n || 'Sin categoría')}</b><small>${esc(m.cat[x.c]?.n || 'Sin categoría')}, ${shortD(new Date(x.d + 'T12:00'))}</small></span><span>${eur(x.a)}</span></button>`).join('') || none('Todavía no hay ninguno.')}</div></div>`;
+}
 function vAnio() {
   const y = K.slice(0, 4), ks = Object.keys(S.m).filter(k => k.startsWith(y)).sort(), el = $('anio');
   $('ymon').innerHTML = arrows(y, 'data-y');
@@ -190,9 +208,9 @@ function setHint() { const [a, b] = span(K); $('s-dh').textContent = `${cap(name
 function vAjustes() { if (document.activeElement !== $('s-d')) $('s-d').value = S.set.d; setHint(); $('gh-off').hidden = !!gh; $('gh-on').hidden = !gh; if (gh) $('gh-n').textContent = gh.repo; }
 function render() {
   document.querySelectorAll('[data-mon]').forEach(e => e.innerHTML = arrows(cap(name(K, 1)), 'data-m'));
-  ({ mes: vMes, gastos: vGastos, plan: vPlan, anio: vAnio, ajustes: vAjustes })[view]();
+  ({ mes: vMes, general: vGeneral, gastos: vGastos, plan: vPlan, anio: vAnio, ajustes: vAjustes })[view]();
 }
-function route() { const v = location.hash.slice(1), all = ['mes', 'gastos', 'plan', 'anio', 'ajustes']; view = all.includes(v) ? v : 'mes'; all.forEach((x, i) => { $('v-' + x).hidden = x !== view; const a = document.querySelector(`nav a[href="#${x}"]`); x === view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); if (x === view) a.parentNode.style.setProperty('--i', i); }); scrollTo(0, 0); render(); }
+function route() { const v = location.hash.slice(1), all = ['mes', 'general', 'gastos', 'plan', 'anio', 'ajustes']; view = all.includes(v) ? v : 'mes'; all.forEach((x, i) => { $('v-' + x).hidden = x !== view; const a = document.querySelector(`nav a[href="#${x}"]`); x === view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); if (x === view) a.parentNode.style.setProperty('--i', i); }); scrollTo(0, 0); render(); }
 
 /* ventanas */
 let onSave; function ask(html, fn, del) { $('dform').innerHTML = html + `<div class="foot"><button type="button" class="btn" data-close>Cancelar</button><button class="btn go" value="ok">Guardar</button>${del ? `<button type="button" class="link warn" data-del>${del[0]}</button>` : ''}</div>`; onSave = fn; $('dform').querySelector('[data-del]')?.addEventListener('click', () => { $('dlg').close(); del[1](); }); $('dlg').showModal(); }
@@ -221,6 +239,7 @@ document.addEventListener('click', e => {
   else if (d.new) { const g = 'fda'.includes(d.new) ? 'fix' : d.new === 'extra' ? 'inc' : d.new, id = uid(); m[g][id] = { n: '', a: 0, ...(g === 'fix' ? { k: d.new, ...(d.in ? { g: d.in } : {}) } : d.new === 'extra' ? { f: 0 } : {}) }; save(); render(); document.querySelector(`#v-${view} [data-id="${id}"] [data-f=n]`)?.focus(); }
   else if ('bill' in d) newBill(); else if ('fill' in d) change('Lista añadida', () => Object.assign(m.fix, starter(m.fix)));
   else if ('pay' in d) { step = 'fix'; if (view === 'plan') render(); else location.hash = '#plan'; }
+  else if (d.go) { if (d.go === 'gastos') location.hash = '#gastos'; else { step = d.go; location.hash = '#plan'; } }
   else if (d.lim) editLine('cat', d.lim);
   else if (d.paid) { const x = m.fix[d.paid], on = !x.p, n = x.n || 'Pago'; change(on ? n + ': pagado' : n + ': vuelve a estar por pagar', () => setPaid(m.fix[d.paid], on)); } else if ('more' in d) { const r = b.closest('.row').dataset; editLine(r.g, r.id); }
   else if (d.rem) { m.r = +d.rem; save(); render(); }
