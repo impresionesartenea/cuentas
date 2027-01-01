@@ -1,4 +1,4 @@
-const VER = "cuentas-19";
+const VER = "cuentas-20";
 'use strict';
 /* Datos: S.m['2027-01'] = { ok, r: lo que sobró, inc:{id:{n,a,f}}, fix:{id:{n,a,k,p,r,f,u}}, cat:{id:{n,a}}, tx:{id:{d,a,c,n,t}} }
    fix.k: f factura, d deuda, a ahorro · p pagado · r importe real · f:0 no se repite · u último mes */
@@ -154,7 +154,7 @@ function split(m, t) {
 }
 function sums(host) { const m = M(), t = totals(m), rb = host.querySelector('.rep'); if (rb) rb.innerHTML = repBar(t); const o = { always: eur(sumBy(vals(m.inc).filter(x => x.f !== 0), x => x.a)), extra: eur(sumBy(vals(m.inc).filter(x => x.f === 0), x => x.a)), ...Object.fromEntries([...'fda'].map(k => [k, eur(sumBy(vals(m.fix).filter(x => x.k === k), eff))])), cat: eur(sumBy(vals(m.cat), x => x.a)) }; for (const [g] of GR) { const L = vals(m.fix).filter(x => x.k === 'f' && grp(x) === g), p = L.filter(x => x.p && !x.h).length; o['g:' + g] = eur(sumBy(L, eff)); o['n:' + g] = L.map(x => x.n || 'Sin nombre').join(', ') || 'Sin facturas'; o['q:' + g] = !p ? '' : p === L.length ? 'Todo pagado' : `${p} de ${L.length} pagadas`; } host.querySelectorAll('[data-t]').forEach(e => e.textContent = o[e.dataset.t]); }
 function prepare() {
-  const pk = prevKey(K), p = S.m[pk], keep = o => Object.fromEntries(ents(o).filter(([, x]) => x.f !== 0 && (!x.u || x.u >= K)).map(([i, x]) => { const y = { ...x }; delete y.p; delete y.r; delete y.pd; delete y.h; return [i, y]; }));
+  const pk = prevKey(K), p = S.m[pk], keep = o => Object.fromEntries(ents(o).filter(([, x]) => x.f !== 0 && (!x.u || x.u >= K)).map(([i, x]) => { const y = { ...x }; delete y.p; delete y.r; delete y.pd; delete y.h; delete y.q; return [i, y]; }));
   S.m[K] = p ? { inc: keep(p.inc), fix: keep(p.fix), cat: clone(p.cat), tx: {} } : { inc: { sueldo: { n: 'Sueldo 1', a: 0 }, 'sueldo-2': { n: 'Sueldo 2', a: 0 } }, fix: starter(), cat: { comida: { n: 'Comida', a: 0 }, transporte: { n: 'Transporte', a: 0 }, varios: { n: 'Gastos varios', a: 0 } }, tx: {} };
   delete S.m[K].cat['sin-categoria']; step = 'inc'; save(); render();
 }
@@ -259,15 +259,22 @@ function vGeneral() {
     <div>${heldBox()}${head('Límites del día a día', eur(t.lim), 'cat')}${limits(m, t)}
       ${head('Últimos gastos', eur(t.sp), 'gastos')}${tx.slice(0, 6).map(([i, x]) => `<button type="button" class="tx" data-tx="${esc(i)}"><span><b>${esc(txN(x, m))}</b><small>${esc(m.cat[x.c]?.n || 'Sin categoría')}, ${shortD(new Date(x.d + 'T12:00'))}</small></span><span>${eur(x.a)}</span></button>`).join('') || none('Todavía no hay ninguno.')}</div></div>`;
 }
-/* posibles ingresos: m.pos = { id: { n, a } }. No entran en ningún total hasta que llegan */
-const posSum = m => sumBy(vals(m?.pos), x => x.a);
-function posBox(m, t) { const p = posSum(m), z = r2(t.end + p); return `<div class="maybe"><small>Posibles ingresos, sin contar</small><b>${eur(p)}</b><dl><div><dt>Te queda sin contarlos</dt><dd class="${t.end < 0 ? 'warn' : ''}">${eur(t.end)}</dd></div><div><dt>Si llegan todos</dt><dd class="${z < 0 ? 'warn' : ''}">${eur(z)}</dd></div></dl></div>`; }
+/* posibles ingresos: m.pos = { id: { n, a } }. No entran en ningún total hasta que se marcan como recibidos: entonces pasan a m.inc con q:1 */
+const posSum = m => sumBy(vals(m?.pos), x => x.a), gotL = m => ents(m?.inc).filter(([, x]) => x.q && x.f === 0);
+function posBox(m, t) { const p = posSum(m), z = r2(t.end + p); return `<div class="maybe"><small>Posibles ingresos, sin contar</small><b>${eur(p)}</b><dl>${gotL(m).length ? `<div><dt>Recibido, ya sumado a tus ingresos</dt><dd>${eur(sumBy(gotL(m), ([, x]) => x.a))}</dd></div>` : ''}<div><dt>Te queda sin contarlos</dt><dd class="${t.end < 0 ? 'warn' : ''}">${eur(t.end)}</dd></div><div><dt>Si llegan todos</dt><dd class="${z < 0 ? 'warn' : ''}">${eur(z)}</dd></div></dl></div>`; }
 function vPosibles() {
   const m = M(), el = $('posibles'); if (!m) { el.innerHTML = `<div class="empty"><b>${cap(name(K))} está sin empezar</b></div><a class="btn go" href="#mes">Preparar ${name(K)}</a>`; return; }
-  const L = ents(m.pos);
-  el.innerHTML = `<p class="hint">Dinero que quizá llegue este mes. No se suma a tus cuentas hasta que pulses «Ya ha llegado».</p><div id="pos-t">${posBox(m, totals(m))}</div>
-    ${L.length ? '<h3>Lo que puede llegar</h3>' : ''}${L.map(([i, x]) => { const l = esc(x.n || 'posible ingreso'); return `<div class="pos"><div class="row" data-g="pos" data-id="${esc(i)}"><input data-f="n" value="${esc(x.n)}" placeholder="De dónde vendría" aria-label="De dónde vendría" autocomplete="off"><input class="am" data-f="a" value="${val(x.a)}" placeholder="0,00" inputmode="decimal" aria-label="Importe de ${l}" autocomplete="off"><button type="button" class="ic" data-posdel="${esc(i)}" aria-label="Quitar ${l}">×</button></div><button type="button" class="link ed" data-got="${esc(i)}" aria-label="Ya ha llegado: ${l}">Ya ha llegado</button></div>`; }).join('')}
-    <button type="button" class="btn" data-new="pos" style="margin-top:14px">Añadir posible ingreso</button>`;
+  const ln = (g, [i, x]) => { const l = esc(x.n || 'posible ingreso'), on = g === 'inc'; return `<div class="pos"><div class="row ${on ? 'paid' : ''}" data-g="${g}" data-id="${esc(i)}"><input data-f="n" value="${esc(x.n)}" placeholder="De dónde vendría" aria-label="De dónde vendría" autocomplete="off"><input class="am" data-f="a" value="${val(x.a)}" placeholder="0,00" inputmode="decimal" aria-label="Importe de ${l}" autocomplete="off"><button type="button" class="ic" data-posdel="${esc(i)}" aria-label="Quitar ${l}">×</button></div><label class="chk"><input type="checkbox" data-got="${esc(i)}" ${on ? 'checked' : ''} aria-label="Recibido: ${l}"><span>${on ? 'Recibido' : 'Marcar como recibido'}</span></label></div>`; };
+  const L = ents(m.pos), R = gotL(m);
+  el.innerHTML = `<p class="hint">Dinero que quizá llegue este mes. Al marcarlo como recibido, se suma a lo que tienes.</p><div id="pos-t">${posBox(m, totals(m))}</div>
+    ${L.length ? '<h3>Lo que puede llegar</h3>' : ''}${L.map(x => ln('pos', x)).join('')}
+    <button type="button" class="btn" data-new="pos" style="margin-top:14px">Añadir posible ingreso</button>
+    ${R.length ? '<h3>Ya recibidos</h3>' : ''}${R.map(x => ln('inc', x)).join('')}`;
+}
+/* marcar o desmarcar un posible ingreso como recibido: cambia de sitio con el mismo id */
+function setGot(id, on) {
+  const m = M(), x = m[on ? 'pos' : 'inc']?.[id]; if (!x) return render(); if (on && !x.a) { render(); return note('Pon primero el importe.'); }
+  change(on ? eur(x.a) + ' sumados a lo que tienes' : eur(x.a) + ' vuelven a posibles', () => { const m = M(); if (on) { m.inc[id] = { n: x.n.trim() || 'Ingreso extra', a: x.a, f: 0, q: 1 }; delete m.pos[id]; } else { (m.pos ||= {})[id] = { n: x.n, a: x.a }; delete m.inc[id]; } });
 }
 function vAnio() {
   const y = K.slice(0, 4), ks = Object.keys(S.m).filter(k => k.startsWith(y)).sort(), el = $('anio');
@@ -332,8 +339,7 @@ document.addEventListener('click', e => {
   else if ('bill' in d) newBill(); else if ('fill' in d) change('Lista añadida', () => Object.assign(m.fix, starter(m.fix)));
   else if ('pay' in d) { step = 'fix'; if (view === 'plan') render(); else location.hash = '#plan'; }
   else if (d.go) { if (d.go === 'gastos' || d.go === 'posibles') location.hash = '#' + d.go; else { step = d.go; location.hash = '#plan'; } }
-  else if (d.posdel) change('Posible ingreso quitado', () => delete M().pos[d.posdel]);
-  else if (d.got) { const y = m.pos[d.got]; if (!y.a) return note('Pon primero el importe.'); change(eur(y.a) + ' sumados a tus ingresos', () => { m.inc[d.got] = { n: y.n.trim() || 'Ingreso extra', a: y.a, f: 0 }; delete m.pos[d.got]; }); }
+  else if (d.posdel) { const g = m.pos?.[d.posdel] ? 'pos' : 'inc'; change(g === 'pos' ? 'Posible ingreso quitado' : 'Ingreso quitado', () => delete M()[g][d.posdel]); }
   else if ('cal' in d) calOpen(calNew()); else if ('days' in d) setDays(); else if ('banks' in d) editBanks(); else if ('asg' in d) assign();
   else if (d.lim) editLine('cat', d.lim);
   else if (d.paid) { const x = m.fix[d.paid], on = !x.p, n = x.n || 'Pago'; change(on ? n + ': pagado' : n + ': vuelve a estar por pagar', () => setPaid(m.fix[d.paid], on)); } else if ('more' in d) { const r = b.closest('.row').dataset; editLine(r.g, r.id); }
@@ -358,6 +364,7 @@ document.addEventListener('change', e => {
   else if (el.id === 'q-fx') { const x = M().fix[el.value], f = el.form; if (x) { const a = f.querySelector('#q-a'); if (!num(a.value)) a.value = val(x.a); if (bankOf(x)) f.querySelector('#q-b').value = x.b; if (f.id === 'add') room(); } }
   else if (el.id === 'e-fx') $('dform').querySelectorAll('.dd').forEach(e => e.hidden = !!el.value);
   else if (r && 'p' in el.dataset) { const x = M()[r.dataset.g][r.dataset.id]; setPaid(x, el.checked); r.classList.toggle('paid', el.checked); r.querySelector('.am').value = val(eff(x)); save(); hero(); sums($(view === 'mes' ? 'mes' : 'plan')); }
+  else if (el.dataset.got) setGot(el.dataset.got, el.checked);
   else if ('xls' in el.dataset && el.files[0]) { const f = el.files[0]; el.value = ''; openXls(f); }
   else if (el.id === 's-d') { const n = Math.round(num(el.value)); S.set.d = Math.min(28, Math.max(1, n || 1)); K = keyOf(new Date()); el.value = S.set.d; save(); setHint(); }
 });
